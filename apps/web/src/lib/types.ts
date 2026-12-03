@@ -190,7 +190,7 @@ export interface WebhookEvent {
   externalId: string;
   type: string;
   receivedAt: string;
-  status: "processed" | "failed" | "duplicate" | "queued";
+  status: "processed" | "failed" | "duplicate" | "queued" | "ignored";
   latencyMs: number;
   paymentId?: string;
   payload: Record<string, unknown>;

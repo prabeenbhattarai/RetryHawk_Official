@@ -70,6 +70,33 @@ npm run webhook:test -- failed expired_card 39900 --country GB --currency gbp
 npm run webhook:test -- paid --invoice in_test_1
 ```
 
+## 6. Run the recovery worker
+
+The worker runs every scheduled step (reminders, retries, the end of a sequence) through the decision engine.
+
+```bash
+npm run worker                                              # checks every 30 seconds
+npm run worker -- --once                                    # one pass and exit
+npm run worker -- --once --as-of 2027-01-15T00:00:00Z        # fast-forward: run everything due by then
+```
+
+**Dry run** is on until `STRIPE_SECRET_KEY` is set. In dry run the whole flow works (decisions, reviews, timelines, messages to the log) but nothing is charged and nothing changes in Stripe. With a `sk_test_` key, retries call Stripe test mode for real.
+
+Emails print to the worker log until you add a `RESEND_API_KEY`.
+
+## 7. See it in the dashboard
+
+Open http://localhost:3000/dashboard and switch the top-bar toggle from **Demo** to **Live**. Overview, Failed payments, the payment timeline and actions, the Review queue, the webhook log and "Simulate failure" then use your database. The badge next to the toggle says **Dry run** or **Stripe test mode**.
+
+Sequences, templates, settings and reports still show demo data for now.
+
+## Tests
+
+```bash
+npm run db:test:prepare     # once: migrations on the retryhawk_test database
+npm test                    # engine, planner and runner tests
+```
+
 ## What is live so far
 
 | Piece | Status |
@@ -80,14 +107,21 @@ npm run webhook:test -- paid --invoice in_test_1
 | `invoice.paid` | Marked recovered, remaining steps and reviews closed, recovery attributed |
 | Subscription cancelled | Recovery stopped |
 | Disputes | Customer flagged, the engine holds everything for review |
-| Worker that runs the steps | **Next** (BullMQ or a cron route) |
-| Dashboard reading the database | **Next** (still shows demo data) |
+| Worker | `npm run worker` or `/api/cron/run-due`; Postgres leases so one worker handles an invoice at a time |
+| Retries | `invoices.pay` with idempotency keys, decline codes recorded, dry run until a key is set |
+| Reminders | Email via Resend (or the log), SMS and WhatsApp to the log until Twilio is added |
+| Card-update links | Signed `/u/<token>` links that record the click and open the Stripe Billing Portal or the invoice page for 3D Secure |
+| Owner reviews | Held steps, approve or choose an alternative, safe fallback on timeout |
+| Dashboard on real data | Overview, payments, payment detail, review queue, webhook log (Live toggle) |
+| Sequences, templates, settings on real data | **Next** |
+| Twilio SMS and WhatsApp | **Next** |
 | Stripe Connect OAuth for other merchants | Later |
 
 ## Deploying (Vercel + Neon)
 
 1. Create a Postgres database on https://neon.tech (free tier is fine) and copy its connection string.
 2. In Vercel, import the GitHub repo and set **Root Directory** to `apps/web`.
-3. Add environment variables: `DATABASE_URL`, `STRIPE_SECRET_KEY` (test), `STRIPE_WEBHOOK_SECRET`.
-4. Run migrations against Neon once: `DATABASE_URL="<neon url>" npm run db:migrate` and `npm run db:seed`.
+3. Add environment variables: `DATABASE_URL`, `STRIPE_SECRET_KEY` (test), `STRIPE_WEBHOOK_SECRET`, `RETRYHAWK_LINK_SECRET`, `CRON_SECRET`, and optionally `RESEND_API_KEY`.
+4. Run migrations against Neon once: `DATABASE_URL="<neon url>" npm run db:deploy`, then `DATABASE_URL="<neon url>" npm run db:seed`.
 5. In Stripe (test mode) → Developers → Webhooks, add `https://<your-app>.vercel.app/api/webhooks/stripe` and use that endpoint's signing secret for `STRIPE_WEBHOOK_SECRET`.
+6. Steps are run by Vercel Cron calling `/api/cron/run-due` (see `apps/web/vercel.json`, every 5 minutes). The Hobby plan only allows daily crons, so on Hobby either upgrade or run `npm run worker` on a small always-on host (Fly.io, Render, Railway) pointing at the same database.

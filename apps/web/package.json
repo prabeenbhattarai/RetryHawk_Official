@@ -19,7 +19,8 @@
     "recharts": "^3.11.3",
     "server-only": "^0.0.1",
     "stripe": "^23.2.0",
-    "@retryhawk/db": "*"
+    "@retryhawk/db": "*",
+    "@retryhawk/recovery": "*"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",

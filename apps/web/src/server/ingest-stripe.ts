@@ -2,8 +2,7 @@ import "server-only";
 import type Stripe from "stripe";
 import { approxUsd, buildPlan, classifyDecline, decide, pickSequence, timezoneForCountry, type PlanStep, type StepKind } from "@retryhawk/core";
 import { prisma, type Connection, type Prisma } from "@retryhawk/db";
-import { decisionContextFrom } from "./recovery-context";
-import { stripeClient } from "./stripe";
+import { decisionContextFrom, stripe as stripeClient } from "@retryhawk/recovery";
 
 // Stripe webhook ingest.
 //

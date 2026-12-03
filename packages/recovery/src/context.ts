@@ -1,4 +1,3 @@
-import "server-only";
 import { DEFAULT_POLICY, approxUsd, timezoneForCountry, type DecisionContext, type ReviewPolicy, type StepKind } from "@retryhawk/core";
 import type { Connection, Customer, FailedPayment, Merchant } from "@retryhawk/db";
 

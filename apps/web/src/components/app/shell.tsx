@@ -13,6 +13,7 @@ import type { OverviewData } from "@/lib/types";
 import { Avatar, Button, Kbd, cn } from "@/components/ui";
 import { Logo } from "./logo";
 import { ThemeToggle } from "@/components/theme";
+import { DataModeToggle } from "./data-mode";
 import { CommandPalette } from "./command-palette";
 import { SimulateModal } from "./simulate-modal";
 
@@ -185,9 +186,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Kbd>K</Kbd>
           </button>
           <div className="flex-1" />
-          <span className="hidden shrink-0 items-center gap-1.5 rounded-full border border-amber/30 bg-amber-soft px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap text-[#8a5a0c] lg:inline-flex">
-            <span className="size-1.5 rounded-full bg-amber" /> Test mode
-          </span>
+          <DataModeToggle />
           <span className="hidden shrink-0 items-center gap-1.5 text-[11px] whitespace-nowrap text-muted xl:inline-flex">
             <span className="size-2 animate-pulse-dot rounded-full bg-revive-2" /> Webhooks healthy
           </span>

@@ -183,6 +183,11 @@ model FailedPayment {
   sequenceId                String?
   /// Latest Decision from the engine, for the "why" panel
   lastDecision              Json?
+  /// Earliest time to decide again when no steps are scheduled (e.g. "give them 7 more days")
+  nextDecisionAt            DateTime?
+  /// Worker lease: only one worker handles an invoice at a time
+  lockedBy                  String?
+  lockedUntil               DateTime?
   createdAt                 DateTime        @default(now())
   updatedAt                 DateTime        @updatedAt
 
@@ -199,6 +204,7 @@ model FailedPayment {
   @@unique([merchantId, provider, externalInvoiceId])
   @@index([merchantId, status])
   @@index([merchantId, failedAt])
+  @@index([status, lockedUntil])
 }
 
 model Sequence {
@@ -279,6 +285,9 @@ model RetryAttempt {
 model Message {
   id                String    @id @default(cuid())
   failedPaymentId   String
+  jobId             String?
+  /// message | card_update_link | auth_link | final
+  kind              String    @default("message")
   channel           String
   templateId        String?
   to                String

@@ -10,7 +10,7 @@ import { api, useApi } from "@/lib/client";
 import { ago, dateTime } from "@/lib/format";
 import type { Settings, WebhookEvent } from "@/lib/types";
 
-const STATUS_TONE = { processed: "green", failed: "red", duplicate: "neutral", queued: "amber" } as const;
+const STATUS_TONE = { processed: "green", failed: "red", duplicate: "neutral", queued: "amber", ignored: "neutral" } as const;
 
 export default function DevelopersPage() {
   const [tab, setTab] = useState<"events" | "keys" | "outgoing">("events");
