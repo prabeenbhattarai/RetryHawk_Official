@@ -4,5 +4,6 @@
 export * from "./declines";
 export * from "./email-policy";
 export * from "./planner";
+export * from "./geo";
 export * from "./decision";
 export type { Channel as MessageChannel, ReviewPolicy } from "./decision/types";

@@ -10,7 +10,14 @@
     "build": "npm run build -w @retryhawk/web",
     "lint": "npm run lint -w @retryhawk/web",
     "test": "npm test -w @retryhawk/core",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "db:start": "mkdir -p .data && ([ -d .data/postgres ] || LC_ALL=en_US.UTF-8 initdb -D .data/postgres -U retryhawk --auth=trust -E UTF8 --locale=en_US.UTF-8 >/dev/null) && LC_ALL=en_US.UTF-8 pg_ctl -D .data/postgres -o '-p 5433 -k /tmp' -l .data/postgres.log start && sleep 1 && (createdb -h localhost -p 5433 -U retryhawk retryhawk 2>/dev/null || true)",
+    "db:stop": "pg_ctl -D .data/postgres stop",
+    "db:migrate": "npm run migrate -w @retryhawk/db",
+    "db:seed": "npm run seed -w @retryhawk/db",
+    "db:studio": "npm run studio -w @retryhawk/db",
+    "stripe:listen": "stripe listen --forward-to localhost:3000/api/webhooks/stripe --events invoice.payment_failed,invoice.paid,invoice.payment_succeeded,customer.subscription.updated,customer.subscription.deleted,charge.dispute.created,charge.dispute.closed",
+    "webhook:test": "node scripts/send-test-webhook.mjs"
   },
   "engines": {
     "node": ">=22"

@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@retryhawk/core": "*",
     "clsx": "^2.1.1",
     "lucide-react": "^1.86.0",
     "next": "16.4.6",
@@ -17,7 +18,8 @@
     "react-dom": "19.3.0",
     "recharts": "^3.11.3",
     "server-only": "^0.0.1",
-    "@retryhawk/core": "*"
+    "stripe": "^23.2.0",
+    "@retryhawk/db": "*"
   },
   "devDependencies": {
     "@tailwindcss/postcss": "^4.3.3",

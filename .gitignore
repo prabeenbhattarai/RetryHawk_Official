@@ -18,3 +18,7 @@ next-env.d.ts
 .claude/settings.local.json
 coverage
 *.log
+.data
+
+# generated Prisma client (created by npm install / prisma generate)
+packages/db/src/generated

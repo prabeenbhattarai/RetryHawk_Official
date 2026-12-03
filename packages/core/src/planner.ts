@@ -58,3 +58,40 @@ export const DEFAULT_SEQUENCE_STEPS: PlanStep[] = [
   { id: "s8", day: 14, type: "final", label: "Final notice before access pauses", templateId: "tpl_final" },
   { id: "s9", day: 21, type: "retry", label: "Final retry", smart: true },
 ];
+
+export interface SequenceRule {
+  id: string;
+  active: boolean;
+  isDefault: boolean;
+  appliesTo: string[];
+  minAmountUsd?: number | null;
+}
+
+/**
+ * Route a failed payment to a sequence: high-value sequences first, then
+ * the first active sequence for this decline group, then the default.
+ */
+export function pickSequence<T extends SequenceRule>(sequences: T[], category: string, amountUsd: number): T | undefined {
+  const active = sequences.filter((s) => s.active);
+  return (
+    active.find((s) => s.minAmountUsd != null && amountUsd >= s.minAmountUsd && s.appliesTo.includes(category)) ??
+    active.find((s) => s.minAmountUsd == null && s.appliesTo.includes(category)) ??
+    sequences.find((s) => s.isDefault)
+  );
+}
+
+export const CARD_UPDATE_SEQUENCE_STEPS: PlanStep[] = [
+  { id: "h1", day: 0, type: "email", label: "Your card needs updating", templateId: "tpl_update" },
+  { id: "h2", day: 1, type: "sms", label: "SMS with secure link", templateId: "tpl_sms" },
+  { id: "h3", day: 3, type: "email", label: "Second reminder", templateId: "tpl_second" },
+  { id: "h4", day: 6, type: "whatsapp", label: "WhatsApp reminder", templateId: "tpl_whatsapp" },
+  { id: "h5", day: 10, type: "email", label: "Update your card", templateId: "tpl_update" },
+  { id: "h6", day: 14, type: "final", label: "Final notice", templateId: "tpl_final" },
+];
+
+export const SCA_SEQUENCE_STEPS: PlanStep[] = [
+  { id: "a1", day: 0, type: "email", label: "Confirm your payment", templateId: "tpl_sca" },
+  { id: "a2", day: 2, type: "sms", label: "SMS authentication link", templateId: "tpl_sms" },
+  { id: "a3", day: 4, type: "email", label: "Reminder to authenticate", templateId: "tpl_sca" },
+  { id: "a4", day: 9, type: "final", label: "Final notice", templateId: "tpl_final" },
+];

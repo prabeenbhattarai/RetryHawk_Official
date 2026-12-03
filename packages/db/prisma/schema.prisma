@@ -1,0 +1,353 @@
+// RetryHawk data model (spec section 6), plus the owner review queue.
+// Every tenant-owned row carries merchantId and every query filters on it.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum Provider {
+  stripe
+  paddle
+  chargebee
+  recurly
+  braintree
+  paypal
+  lemonsqueezy
+}
+
+enum DeclineCategory {
+  SOFT
+  HARD
+  AUTH_REQUIRED
+  FRAUD
+  UNKNOWN
+}
+
+enum PaymentStatus {
+  active
+  recovered
+  lost
+  paused
+}
+
+enum JobStatus {
+  scheduled
+  running
+  done
+  cancelled
+  failed
+}
+
+enum StepType {
+  retry
+  email
+  sms
+  whatsapp
+  final
+}
+
+enum ReviewStatus {
+  pending
+  approved
+  rejected
+  expired
+}
+
+enum WebhookStatus {
+  received
+  processed
+  ignored
+  failed
+}
+
+model Merchant {
+  id           String   @id @default(cuid())
+  name         String
+  country      String   @default("AU")
+  currency     String   @default("USD")
+  timezone     String   @default("Australia/Sydney")
+  plan         String   @default("starter")
+  retryMode    String   @default("own") // "own" | "messaging_only"
+  /// Owner review thresholds (ReviewPolicy in @retryhawk/core)
+  reviewPolicy Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  users          User[]
+  connections    Connection[]
+  customers      Customer[]
+  failedPayments FailedPayment[]
+  sequences      Sequence[]
+  webhookEvents  WebhookEvent[]
+  reviews        Review[]
+  auditLogs      AuditLog[]
+}
+
+model User {
+  id         String    @id @default(cuid())
+  merchantId String
+  email      String    @unique
+  name       String
+  role       String    @default("owner") // owner | admin | viewer
+  twoFactor  Boolean   @default(false)
+  verifiedAt DateTime?
+  createdAt  DateTime  @default(now())
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId])
+}
+
+model Connection {
+  id                     String   @id @default(cuid())
+  merchantId             String
+  provider               Provider
+  /// e.g. Stripe account id acct_123. Unique per provider.
+  externalAccountId      String
+  /// Encrypted at rest (envelope encryption) once OAuth lands.
+  accessTokenEnc         String?
+  refreshTokenEnc        String?
+  scopes                 String?
+  status                 String   @default("active")
+  livemode               Boolean  @default(false)
+  providerRetriesEnabled Boolean  @default(false)
+  connectedAt            DateTime @default(now())
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, externalAccountId])
+  @@index([merchantId])
+}
+
+model Customer {
+  id               String   @id @default(cuid())
+  merchantId       String
+  provider         Provider
+  externalId       String
+  email            String?
+  phone            String?
+  name             String?
+  country          String?
+  timezone         String?
+  locale           String?
+  ltvMinor         Int      @default(0)
+  tenureMonths     Int      @default(0)
+  priorFailures12m Int      @default(0)
+  openDispute      Boolean  @default(false)
+  doNotContact     Boolean  @default(false)
+  consentEmail     Boolean  @default(true)
+  consentSms       Boolean  @default(false)
+  consentWhatsapp  Boolean  @default(false)
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
+
+  merchant       Merchant        @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  failedPayments FailedPayment[]
+
+  @@unique([merchantId, provider, externalId])
+  @@index([merchantId])
+}
+
+model FailedPayment {
+  id                        String          @id @default(cuid())
+  merchantId                String
+  customerId                String
+  provider                  Provider
+  externalInvoiceId         String
+  externalSubscriptionId    String?
+  subscriptionStatus        String          @default("past_due")
+  planName                  String?
+  amountMinor               Int
+  currency                  String
+  declineCode               String
+  declineCategory           DeclineCategory
+  networkAdvice             String?
+  cardBrand                 String?
+  cardLast4                 String?
+  cardExpMonth              Int?
+  cardExpYear               Int?
+  cardFunding               String?
+  failedAt                  DateTime
+  status                    PaymentStatus   @default(active)
+  recoveredAt               DateTime?
+  recoveredAmountMinor      Int?
+  recoveredBy               String?
+  attempts                  Int             @default(0)
+  messagesSent              Int             @default(0)
+  amountChangedSinceFailure Boolean         @default(false)
+  sequenceId                String?
+  /// Latest Decision from the engine, for the "why" panel
+  lastDecision              Json?
+  createdAt                 DateTime        @default(now())
+  updatedAt                 DateTime        @updatedAt
+
+  merchant      Merchant       @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  customer      Customer       @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  sequence      Sequence?      @relation(fields: [sequenceId], references: [id])
+  jobs          ScheduledJob[]
+  events        PaymentEvent[]
+  retryAttempts RetryAttempt[]
+  messages      Message[]
+  reviews       Review[]
+
+  /// One recovery per invoice: re-delivered webhooks can't create duplicates
+  @@unique([merchantId, provider, externalInvoiceId])
+  @@index([merchantId, status])
+  @@index([merchantId, failedAt])
+}
+
+model Sequence {
+  id           String   @id @default(cuid())
+  merchantId   String
+  name         String
+  description  String?
+  isDefault    Boolean  @default(false)
+  active       Boolean  @default(true)
+  appliesTo    String[] @default(["SOFT", "UNKNOWN"])
+  minAmountUsd Int?
+  endAction    String   @default("cancel") // cancel | pause | unpaid
+  /// PlanStep[] from @retryhawk/core
+  steps        Json
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  merchant       Merchant        @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  failedPayments FailedPayment[]
+
+  @@index([merchantId])
+}
+
+model ScheduledJob {
+  id               String    @id @default(cuid())
+  failedPaymentId  String
+  stepId           String?
+  type             StepType
+  label            String
+  runAt            DateTime
+  status           JobStatus @default(scheduled)
+  smart            Boolean   @default(false)
+  deferrals        Int       @default(0)
+  attempts         Int       @default(0)
+  lastError        String?
+  /// Set while a review is open for this step; the worker skips it
+  awaitingReviewId String?
+  /// Worker lease so two workers never run the same job
+  lockedBy         String?
+  lockedUntil      DateTime?
+  createdAt        DateTime  @default(now())
+
+  failedPayment FailedPayment @relation(fields: [failedPaymentId], references: [id], onDelete: Cascade)
+
+  @@index([status, runAt])
+  @@index([failedPaymentId])
+}
+
+model PaymentEvent {
+  id              String   @id @default(cuid())
+  failedPaymentId String
+  at              DateTime @default(now())
+  type            String
+  title           String
+  detail          String?
+  result          String?
+  actor           String?
+
+  failedPayment FailedPayment @relation(fields: [failedPaymentId], references: [id], onDelete: Cascade)
+
+  @@index([failedPaymentId, at])
+}
+
+model RetryAttempt {
+  id              String   @id @default(cuid())
+  failedPaymentId String
+  attemptedAt     DateTime @default(now())
+  idempotencyKey  String   @unique
+  succeeded       Boolean
+  declineCode     String?
+  networkAdvice   String?
+
+  failedPayment FailedPayment @relation(fields: [failedPaymentId], references: [id], onDelete: Cascade)
+
+  @@index([failedPaymentId])
+}
+
+model Message {
+  id                String    @id @default(cuid())
+  failedPaymentId   String
+  channel           String
+  templateId        String?
+  to                String
+  status            String    @default("queued")
+  providerMessageId String?
+  sentAt            DateTime?
+  deliveredAt       DateTime?
+  openedAt          DateTime?
+  clickedAt         DateTime?
+
+  failedPayment FailedPayment @relation(fields: [failedPaymentId], references: [id], onDelete: Cascade)
+
+  @@index([failedPaymentId])
+}
+
+model Review {
+  id              String       @id @default(cuid())
+  merchantId      String
+  failedPaymentId String
+  jobId           String?
+  status          ReviewStatus @default(pending)
+  /// Full Decision from @retryhawk/core
+  decision        Json
+  riskScore       Int
+  createdAt       DateTime     @default(now())
+  expiresAt       DateTime
+  decidedAt       DateTime?
+  decidedBy       String?
+  note            String?
+  resolution      String?
+
+  merchant      Merchant      @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+  failedPayment FailedPayment @relation(fields: [failedPaymentId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, status])
+  @@index([status, expiresAt])
+}
+
+model WebhookEvent {
+  id              String        @id @default(cuid())
+  merchantId      String?
+  provider        Provider
+  externalEventId String
+  type            String
+  livemode        Boolean       @default(false)
+  payload         Json
+  status          WebhookStatus @default(received)
+  error           String?
+  receivedAt      DateTime      @default(now())
+  processedAt     DateTime?
+
+  merchant Merchant? @relation(fields: [merchantId], references: [id], onDelete: SetNull)
+
+  /// Idempotency: the same provider event is stored once
+  @@unique([provider, externalEventId])
+  @@index([merchantId, receivedAt])
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  merchantId String
+  at         DateTime @default(now())
+  actor      String
+  action     String
+  entity     String
+  entityId   String
+  meta       String?
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, at])
+}

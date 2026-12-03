@@ -1,0 +1,15 @@
+# Optional: Postgres in Docker instead of `npm run db:start`.
+# Uses the same port and credentials as the local setup.
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: retryhawk
+      POSTGRES_HOST_AUTH_METHOD: trust
+      POSTGRES_DB: retryhawk
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  pgdata:
