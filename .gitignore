@@ -1,0 +1,20 @@
+# dependencies
+node_modules
+
+# builds
+.next
+out
+dist
+build
+*.tsbuildinfo
+next-env.d.ts
+
+# env and secrets
+.env*
+!.env.example
+
+# local tooling
+.DS_Store
+.claude/settings.local.json
+coverage
+*.log

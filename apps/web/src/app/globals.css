@@ -1,0 +1,257 @@
+@import "tailwindcss";
+
+/*
+  RetryHawk design tokens
+  Paper canvas + ink type, "revive" lime/forest for recovery, "ember" for failure.
+*/
+@theme {
+  --font-sans: var(--font-ui), ui-sans-serif, system-ui, sans-serif;
+  --font-mono: var(--font-code), ui-monospace, monospace;
+  --font-display: var(--font-display-face), ui-sans-serif, system-ui, sans-serif;
+
+  --color-paper: #f5f4ef;
+  --color-paper-2: #edebe3;
+  --color-surface: #ffffff;
+  --color-ink: #13150f;
+  --color-ink-2: #2a2d25;
+  --color-muted: #6b6f64;
+  --color-faint: #9a9d93;
+  --color-line: #e4e2d9;
+  --color-line-2: #d6d3c7;
+  --color-night: #13150f;
+  --color-night-2: #2a2d25;
+
+  --color-revive: #c6f16b;
+  --color-revive-2: #a9dc3f;
+  --color-forest: #1d5b3a;
+  --color-forest-2: #2f7a51;
+  --color-mint: #e7f6d5;
+
+  --color-ember: #e2553f;
+  --color-ember-soft: #fbe6e1;
+  --color-amber: #d9931f;
+  --color-amber-soft: #faeed6;
+  --color-iris: #5560d8;
+  --color-iris-soft: #e6e8fb;
+  --color-sky: #2f8fc7;
+  --color-sky-soft: #dff0f9;
+
+  --shadow-card: 0 1px 0 rgba(19, 21, 15, 0.04), 0 1px 2px rgba(19, 21, 15, 0.04);
+  --shadow-pop: 0 12px 40px -12px rgba(19, 21, 15, 0.25), 0 2px 6px rgba(19, 21, 15, 0.06);
+
+  --animate-fade-up: fade-up 0.45s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  --animate-pulse-dot: pulse-dot 1.8s ease-in-out infinite;
+  --animate-shimmer: shimmer 1.6s linear infinite;
+
+  @keyframes fade-up {
+    from { opacity: 0; transform: translateY(6px); }
+    to { opacity: 1; transform: none; }
+  }
+  @keyframes pulse-dot {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(198, 241, 107, 0.7); }
+    50% { box-shadow: 0 0 0 6px rgba(198, 241, 107, 0); }
+  }
+  @keyframes shimmer {
+    from { background-position: -400px 0; }
+    to { background-position: 400px 0; }
+  }
+}
+
+html, body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+}
+
+body {
+  font-family: var(--font-sans);
+  letter-spacing: -0.005em;
+}
+
+/* Display type: tall, slightly condensed, heavy. The RetryHawk voice */
+.font-display {
+  font-weight: 540;
+  letter-spacing: -0.025em;
+  font-variation-settings: "opsz" 96, "wdth" 96;
+  line-height: 1;
+}
+/* Numbers in KPI cards read better a touch wider */
+.font-display.num {
+  font-variation-settings: "opsz" 72, "wdth" 98;
+  letter-spacing: -0.02em;
+}
+
+/* Accent word inside headlines: lime marker swipe on light, plain lime on dark */
+.accent {
+  background: linear-gradient(transparent 58%, var(--color-revive) 58%, var(--color-revive) 92%, transparent 92%);
+  padding: 0 0.06em;
+  margin: 0 -0.02em;
+  border-radius: 2px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+.accent-dark {
+  color: var(--color-revive);
+}
+
+::selection {
+  background: var(--color-revive);
+  color: var(--color-ink);
+}
+
+/* Subtle grain/dot texture for hero + dark panels */
+.dots {
+  background-image: radial-gradient(rgba(19, 21, 15, 0.09) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+.dots-dark {
+  background-image: radial-gradient(rgba(255, 255, 255, 0.07) 1px, transparent 1px);
+  background-size: 18px 18px;
+}
+
+.skeleton {
+  background: linear-gradient(90deg, #eceae2 0px, #f6f5f0 120px, #eceae2 240px);
+  background-size: 800px 100%;
+  animation: var(--animate-shimmer);
+  border-radius: 8px;
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Scrollbars */
+.thin-scroll::-webkit-scrollbar { width: 8px; height: 8px; }
+.thin-scroll::-webkit-scrollbar-thumb { background: #d6d3c7; border-radius: 8px; }
+.thin-scroll::-webkit-scrollbar-track { background: transparent; }
+
+/* Recharts tweaks */
+.recharts-cartesian-axis-tick-value { font-size: 11px; fill: #9a9d93; }
+.recharts-tooltip-cursor { fill: rgba(19, 21, 15, 0.04); }
+
+/* ───────────────────────── Marketing site motion ───────────────────────── */
+.font-display.heavy {
+  font-weight: 560;
+  letter-spacing: -0.03em;
+  font-variation-settings: "opsz" 96, "wdth" 94;
+  line-height: 0.95;
+}
+
+@keyframes marquee { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+@keyframes floaty { 0%, 100% { transform: translateY(0) rotate(var(--r, 0deg)); } 50% { transform: translateY(-14px) rotate(calc(var(--r, 0deg) + 2deg)); } }
+@keyframes spin-slow { to { transform: rotate(360deg); } }
+@keyframes morph {
+  0%, 100% { border-radius: 58% 42% 63% 37% / 45% 52% 48% 55%; }
+  33% { border-radius: 40% 60% 42% 58% / 60% 38% 62% 40%; }
+  66% { border-radius: 63% 37% 55% 45% / 38% 61% 39% 62%; }
+}
+@keyframes rise { from { transform: scaleY(0); } to { transform: scaleY(1); } }
+@keyframes ping-soft { 0% { transform: scale(1); opacity: .6; } 100% { transform: scale(2.4); opacity: 0; } }
+
+.marquee { animation: marquee var(--speed, 40s) linear infinite; }
+.floaty { animation: floaty var(--dur, 6s) ease-in-out infinite; }
+.spin-slow { animation: spin-slow 40s linear infinite; }
+.morph { animation: morph 14s ease-in-out infinite; }
+.ping-soft { animation: ping-soft 2s cubic-bezier(0, 0, .2, 1) infinite; }
+
+/* Organic card corners */
+.organic { border-radius: 44px 72px 48px 80px / 64px 48px 76px 52px; }
+.organic-2 { border-radius: 80px 40px 72px 52px / 52px 76px 44px 68px; }
+.organic-3 { border-radius: 56px 88px 40px 72px / 72px 40px 84px 48px; }
+
+/* Scroll reveal */
+.reveal { opacity: 0; transform: translateY(28px); transition: opacity .9s cubic-bezier(.2,.7,.2,1), transform .9s cubic-bezier(.2,.7,.2,1); }
+.reveal.in { opacity: 1; transform: none; }
+
+/* SVG line draw (path uses pathLength="1") */
+.draw { stroke-dasharray: 1; stroke-dashoffset: 1; transition: stroke-dashoffset 2.2s cubic-bezier(.6,.05,.2,1); }
+.draw.in { stroke-dashoffset: 0; }
+.fade-fill { opacity: 0; transition: opacity 1.2s ease .9s; }
+.fade-fill.in { opacity: 1; }
+.bar { transform-origin: bottom; transform: scaleY(0); transition: transform 1s cubic-bezier(.2,.8,.2,1); }
+.bar.in { transform: scaleY(1); }
+.hbar { transform-origin: left; transform: scaleX(0); transition: transform 1.1s cubic-bezier(.2,.8,.2,1); }
+.hbar.in { transform: scaleX(1); }
+
+/* Grain overlay for dark sections */
+.grain::after {
+  content: ""; position: absolute; inset: 0; pointer-events: none; opacity: .08; mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence baseFrequency='.9' numOctaves='2'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .marquee, .floaty, .spin-slow, .morph, .ping-soft { animation: none !important; }
+  .reveal, .draw, .fade-fill, .bar, .hbar { transition: none !important; opacity: 1 !important; transform: none !important; stroke-dashoffset: 0 !important; }
+  svg animate { display: none; }
+}
+
+
+/* ───────────────────────────────── Dark mode ───────────────────────────────
+   Tokens flip under html.dark. "night" panels stay dark in both themes.
+   Lime / white surfaces are "light islands": text inside keeps light-mode ink. */
+.dark {
+  --color-paper: #0d0f0b;
+  --color-paper-2: #1c2018;
+  --color-surface: #151812;
+  --color-ink: #eef0e6;
+  --color-ink-2: #cfd3c4;
+  --color-muted: #979c8d;
+  --color-faint: #6d7265;
+  --color-line: #262a21;
+  --color-line-2: #353a2e;
+  --color-mint: #1a2b17;
+  --color-ember-soft: #3a1b15;
+  --color-amber-soft: #33280f;
+  --color-iris-soft: #1e2147;
+  --color-sky-soft: #0f2839;
+  --color-night: #1b1f17;
+  --color-night-2: #262a20;
+  --shadow-card: 0 1px 0 rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --shadow-pop: 0 16px 48px -12px rgba(0, 0, 0, 0.7), 0 2px 6px rgba(0, 0, 0, 0.4);
+  color-scheme: dark;
+}
+.dark :is(.light-island, .bg-revive, .bg-revive-2, .bg-white) {
+  --color-paper: #f5f4ef;
+  --color-paper-2: #edebe3;
+  --color-surface: #ffffff;
+  --color-ink: #13150f;
+  --color-ink-2: #2a2d25;
+  --color-muted: #6b6f64;
+  --color-faint: #9a9d93;
+  --color-line: #e4e2d9;
+  --color-line-2: #d6d3c7;
+  --color-mint: #e7f6d5;
+  --color-ember-soft: #fbe6e1;
+  --color-amber-soft: #faeed6;
+  --color-iris-soft: #e6e8fb;
+  --color-sky-soft: #dff0f9;
+  color-scheme: light;
+}
+
+/* Coloured text tuned for dark backgrounds */
+.dark .text-forest, .dark .text-forest-2 { color: #9bd8a9; }
+.dark .text-\[\#8a5a0c\] { color: #f1c56f; }
+.dark .text-\[\#9b2c1b\] { color: #ff9e8b; }
+.dark .text-\[\#323ba3\] { color: #aeb4ff; }
+.dark .text-\[\#1d6591\] { color: #8fcdf2; }
+.dark .text-\[\#6e2b85\] { color: #dcaaf0; }
+.dark .bg-\[\#f1e4f5\] { background-color: #2c1a35; }
+.dark :is(.light-island, .bg-revive, .bg-revive-2, .bg-white) :is(.text-forest, .text-forest-2) { color: #1d5b3a; }
+
+/* Patterns, skeletons, charts */
+.dark .dots { background-image: radial-gradient(rgba(255, 255, 255, 0.06) 1px, transparent 1px); }
+.dark .skeleton { background: linear-gradient(90deg, #1c2018 0px, #252a20 120px, #1c2018 240px); background-size: 800px 100%; }
+.dark .thin-scroll::-webkit-scrollbar-thumb { background: #353a2e; }
+.dark .recharts-cartesian-grid line { stroke: rgba(255, 255, 255, 0.07); }
+.dark .recharts-bar-rectangle path[fill="#e4e2d9"] { fill: #353a2e; }
+.dark .recharts-tooltip-cursor { fill: rgba(255, 255, 255, 0.04); }
+.dark svg [stroke="#13150f"] { stroke: #ffffff; }
+.dark ::selection { color: #13150f; }
+
+html { transition: background-color .25s ease; }
+
+/* Marketing site in dark mode: softer glows, readable highlights */
+.dark .site-glow { opacity: 0.13 !important; }
+.dark .accent {
+  color: var(--color-revive);
+  background: linear-gradient(transparent 64%, rgba(198, 241, 107, 0.22) 64%, rgba(198, 241, 107, 0.22) 90%, transparent 90%);
+}
