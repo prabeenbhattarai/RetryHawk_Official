@@ -1,9 +1,18 @@
 {
   "name": "retryhawk",
   "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "dev": "npm --prefix apps/web run dev",
-    "build": "npm --prefix apps/web run build",
-    "lint": "npm --prefix apps/web run lint"
+    "dev": "npm run dev -w @retryhawk/web",
+    "build": "npm run build -w @retryhawk/web",
+    "lint": "npm run lint -w @retryhawk/web",
+    "test": "npm test -w @retryhawk/core",
+    "typecheck": "npm run typecheck --workspaces --if-present"
+  },
+  "engines": {
+    "node": ">=22"
   }
 }

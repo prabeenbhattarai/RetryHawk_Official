@@ -2,7 +2,7 @@
 
 import { AlertTriangle, Ban, CalendarClock, CheckCircle2, CircleDashed, CreditCard, KeyRound, Mail, PauseCircle, RefreshCw, SkipForward, StopCircle, XCircle } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { ActionKind, Decision } from "@/lib/core/decision/types";
+import type { ActionKind, Decision } from "@retryhawk/core";
 import { cn } from "@/lib/cn";
 import { Badge, Button, Textarea } from "@/components/ui";
 

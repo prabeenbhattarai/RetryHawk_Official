@@ -1,4 +1,4 @@
-import type { DeclineCategory } from "../../types";
+import type { DeclineCategory } from "../declines";
 
 // Everything the decision engine needs to know, gathered before any action.
 // Provider-agnostic: connectors map their data into this shape.

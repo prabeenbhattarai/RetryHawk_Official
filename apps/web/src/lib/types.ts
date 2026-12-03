@@ -1,10 +1,9 @@
 // Shared domain types. They mirror the data model in the product spec (§6).
 // When the real API lands, these become the API contract.
 
-import type { Decision, ReviewPolicy } from "./core/decision/types";
-export type { Decision, ReviewPolicy };
+import type { DeclineCategory, Decision, ReviewPolicy } from "@retryhawk/core";
+export type { DeclineCategory, Decision, ReviewPolicy };
 
-export type DeclineCategory = "SOFT" | "HARD" | "AUTH_REQUIRED" | "FRAUD" | "UNKNOWN";
 export type PaymentStatus = "active" | "recovered" | "lost" | "paused";
 export type Channel = "retry" | "email" | "sms" | "whatsapp" | "in_app" | "organic" | "card_update";
 export type StepType = "retry" | "email" | "sms" | "whatsapp" | "final";

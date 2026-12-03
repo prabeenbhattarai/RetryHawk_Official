@@ -7,7 +7,7 @@ import { useMemo, useState } from "react";
 import { ErrorNote, PersonalEmailNotice } from "@/components/app/email-notice";
 import { Button, Field, Input, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/client";
-import { checkBusinessEmail, domainsMatch } from "@/lib/core/email-policy";
+import { checkBusinessEmail, domainsMatch } from "@retryhawk/core";
 
 export default function SignupPage() {
   const router = useRouter();

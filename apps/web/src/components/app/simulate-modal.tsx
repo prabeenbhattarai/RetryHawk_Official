@@ -3,7 +3,7 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { api, notifyChange } from "@/lib/client";
-import { DECLINE_CODES, classifyDecline } from "@/lib/core/declines";
+import { DECLINE_CODES, classifyDecline } from "@retryhawk/core";
 import { Button, CategoryBadge, Field, Input, Modal, Select } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 

@@ -8,7 +8,7 @@ import { STEP_COLOR, STEP_ICON } from "@/components/app/timeline";
 import { Badge, Button, Card, CardHeader, CategoryBadge, Field, Input, Select, Skeleton, Switch, Textarea, cn } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 import { api, useApi } from "@/lib/client";
-import { CATEGORY_META } from "@/lib/core/declines";
+import { CATEGORY_META } from "@retryhawk/core";
 import type { DeclineCategory, Sequence, SequenceStep, StepType, Template } from "@/lib/types";
 
 const TYPES: { type: StepType; label: string }[] = [

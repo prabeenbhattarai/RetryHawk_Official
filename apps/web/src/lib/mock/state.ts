@@ -1,6 +1,6 @@
 import "server-only";
 import type { AuditLog, ExpiringCard, FailedPayment, Integration, ReviewItem, Sequence, Settings, Template, WebhookEvent } from "../types";
-import { uid } from "../core/engine";
+import { uid } from "./sim-engine";
 import {
   FX, mulberry32, seedAudit, seedExpiring, seedIntegrations, seedPayments, seedSequences, seedSettings, seedTemplates, seedWebhooks,
 } from "./seed";

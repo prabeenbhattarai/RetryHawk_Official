@@ -4,7 +4,7 @@ import { ArrowDownRight, ArrowUpRight, Loader2, X } from "lucide-react";
 import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import type { DeclineCategory, PaymentStatus } from "@/lib/types";
-import { CATEGORY_META } from "@/lib/core/declines";
+import { CATEGORY_META } from "@retryhawk/core";
 import { initials } from "@/lib/format";
 import { cn } from "@/lib/cn";
 

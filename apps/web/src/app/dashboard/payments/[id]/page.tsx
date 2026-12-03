@@ -10,11 +10,11 @@ import { STEP_COLOR, STEP_ICON, Timeline } from "@/components/app/timeline";
 import { Avatar, Badge, Button, Card, CardBrand, CardHeader, CategoryBadge, Input, Modal, Skeleton, StatusPill, cn } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 import { api, notifyChange, useApi } from "@/lib/client";
-import type { DeclineInfo } from "@/lib/core/declines";
-import { CATEGORY_META } from "@/lib/core/declines";
+import type { DeclineInfo } from "@retryhawk/core";
+import { CATEGORY_META } from "@retryhawk/core";
 import { COUNTRY, FLAGS, ago, dateTime, money, usd } from "@/lib/format";
 import type { FailedPayment, ReviewItem } from "@/lib/types";
-import type { Decision } from "@/lib/core/decision/types";
+import type { Decision } from "@retryhawk/core";
 import { ActionPill, ChecksList, LevelBadge, ReviewActions, RiskFactors, RiskMeter } from "@/components/app/decision-view";
 
 type Detail = FailedPayment & { sequence: { id: string; name: string; endAction: string } | null; decline: DeclineInfo; usd: number; pendingReview: ReviewItem | null };

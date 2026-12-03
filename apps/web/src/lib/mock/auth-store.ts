@@ -1,5 +1,5 @@
 import "server-only";
-import { checkBusinessEmail, domainsMatch } from "../core/email-policy";
+import { checkBusinessEmail, domainsMatch } from "@retryhawk/core";
 import { audit, getSettings, setSession, updateSettings } from "./store";
 
 // Mock account registry: business sign-ups must verify their work email

@@ -9,7 +9,7 @@ import { Donut, RecoveryArea, Ring } from "@/components/charts";
 import { Button, Card, CardHeader, CategoryBadge, Delta, Segmented, Skeleton, cn } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 import { api, notifyChange, useApi } from "@/lib/client";
-import { CATEGORY_META, classifyDecline } from "@/lib/core/declines";
+import { CATEGORY_META, classifyDecline } from "@retryhawk/core";
 import { ago, delta, money, pct, usd } from "@/lib/format";
 import type { Channel, OverviewData } from "@/lib/types";
 

@@ -6,7 +6,7 @@ import { PageHeader } from "@/components/app/shell";
 import { Bars } from "@/components/charts";
 import { Button, Card, CardHeader, Segmented, Skeleton } from "@/components/ui";
 import { useApi } from "@/lib/client";
-import { classifyDecline } from "@/lib/core/declines";
+import { classifyDecline } from "@retryhawk/core";
 import { COUNTRY, FLAGS, num, pct, usd } from "@/lib/format";
 
 type Row = { key: string; count: number; failed: number; recovered: number; rate: number };

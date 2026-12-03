@@ -1,7 +1,7 @@
 import "server-only";
-import { decide } from "../core/decision/decide";
-import type { Alternative, Decision, DecisionContext, StepKind } from "../core/decision/types";
-import { executeJob, markLost, markRecovered, uid } from "../core/engine";
+import { decide } from "@retryhawk/core";
+import type { Alternative, Decision, DecisionContext, StepKind } from "@retryhawk/core";
+import { executeJob, markLost, markRecovered, uid } from "./sim-engine";
 import type { FailedPayment, ReviewItem, ScheduledJob, StepType } from "../types";
 import { audit, state as db, toUsd } from "./state";
 

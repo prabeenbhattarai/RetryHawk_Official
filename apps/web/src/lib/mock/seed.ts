@@ -1,9 +1,9 @@
 import type {
   AuditLog, Customer, ExpiringCard, FailedPayment, Integration, Sequence, Settings, Template, WebhookEvent,
 } from "../types";
-import { buildPlan, executeJob, ingestEvents, markLost, markRecovered, type Rng } from "../core/engine";
-import { classifyDecline } from "../core/declines";
-import { DEFAULT_POLICY } from "../core/decision/types";
+import { buildPlan, executeJob, ingestEvents, markLost, markRecovered, type Rng } from "./sim-engine";
+import { classifyDecline } from "@retryhawk/core";
+import { DEFAULT_POLICY } from "@retryhawk/core";
 
 // Deterministic mock data so every reload of localhost looks the same.
 export function mulberry32(seed: number): Rng {

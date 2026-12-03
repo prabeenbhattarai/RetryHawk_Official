@@ -1,4 +1,5 @@
-import type { DeclineCategory } from "../types";
+/** Normalised decline groups every provider maps into. */
+export type DeclineCategory = "SOFT" | "HARD" | "AUTH_REQUIRED" | "FRAUD" | "UNKNOWN";
 
 // Normalised decline classifier (spec §3.1). Provider-specific codes map to
 // one of five internal categories that drive the recovery plan.

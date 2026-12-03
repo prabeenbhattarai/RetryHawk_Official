@@ -1,5 +1,5 @@
 import type { Channel, DeclineCategory, FailedPayment, ScheduledJob, Sequence, StepType, TimelineEvent } from "../types";
-import { classifyDecline } from "./declines";
+import { classifyDecline } from "@retryhawk/core";
 
 // Provider-agnostic recovery engine (spec §3). Pure functions over a payment
 // object so the same logic powers seeding, the simulator and manual actions.

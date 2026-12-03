@@ -1,7 +1,7 @@
 import "server-only";
 import type { Channel, DeclineCategory, FailedPayment, OverviewData, Sequence, Settings, Template, WebhookEvent } from "../types";
-import { buildPlan, ingestEvents, markLost, markRecovered, uid } from "../core/engine";
-import { classifyDecline } from "../core/declines";
+import { buildPlan, ingestEvents, markLost, markRecovered, uid } from "./sim-engine";
+import { classifyDecline } from "@retryhawk/core";
 import { makeCustomer, pickSequence } from "./seed";
 import { applyDecision, approveReview, decideStep, expireReviews, rejectReview, runNextStep, seedReviews } from "./decisions";
 import { audit, refreshSequenceStats, resetState, state, toUsd, type DB } from "./state";

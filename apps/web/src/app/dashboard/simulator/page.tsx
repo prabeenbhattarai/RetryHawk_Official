@@ -10,7 +10,7 @@ import { STEP_COLOR, STEP_ICON, Timeline } from "@/components/app/timeline";
 import { Badge, Button, Card, CardHeader, CategoryBadge, EmptyState, Field, Input, Segmented, Select, Switch, cn } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 import { api, notifyChange } from "@/lib/client";
-import { CATEGORY_META, DECLINE_CODES, classifyDecline, type DeclineInfo } from "@/lib/core/declines";
+import { CATEGORY_META, DECLINE_CODES, classifyDecline, type DeclineInfo } from "@retryhawk/core";
 import { ago, dateTime, money } from "@/lib/format";
 import type { DeclineCategory, FailedPayment, ReviewItem, Sequence } from "@/lib/types";
 import { ActionPill, ReviewActions, RiskMeter } from "@/components/app/decision-view";
