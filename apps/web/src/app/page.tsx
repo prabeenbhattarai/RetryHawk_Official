@@ -1,17 +1,19 @@
 "use client";
 
-import { ArrowRight, ArrowUpRight, Check, CreditCard, Mail, MessageCircle, MessageSquare, RefreshCw, Smartphone } from "lucide-react";
+import { ArrowRight, ArrowUpRight, BarChart3, CalendarClock, Check, CreditCard, Mail, MessageCircle, MessageSquare, RefreshCw, ScanSearch, ShieldCheck, Smartphone, Sparkles } from "lucide-react";
 import Link from "next/link";
-import { useState, type ReactNode } from "react";
+import type { ReactNode } from "react";
 import { Logo } from "@/components/app/logo";
 import { Blob } from "@/components/site/blob";
 import { RecoveryArea } from "@/components/charts";
-import { ChannelBars, CompareChart, DeclineRings, LeakBars, MiniSpark, PaydayHeatmap } from "@/components/site/charts";
+import { ChannelBars, CompareChart, DeclineRings, MiniSpark, PaydayHeatmap } from "@/components/site/charts";
+import { LeakCalculator } from "@/components/site/leak-calculator";
 import { MegaNav } from "@/components/site/mega-nav";
 import { CountUp, Marquee, Reveal } from "@/components/site/motion";
 import { ScrollStory } from "@/components/site/scroll-story";
+import { OverviewSnapshot, ReviewSnapshot, TimelineSnapshot } from "@/components/site/snapshots";
+import { ProviderMark } from "@/components/ui";
 import { cn } from "@/lib/cn";
-import { usd } from "@/lib/format";
 
 const PAD = "px-5 sm:px-10 xl:px-20";
 
@@ -39,12 +41,15 @@ export default function Landing() {
       <Hero />
       <Ticker />
       <Stats />
+      <Features />
       <Leak />
       <Payday />
       <Declines />
       <Channels />
       <Compare />
+      <Control />
       <ScrollStory id="how" pad={PAD} />
+      <Integrations />
       <Pricing />
       <Cta />
       <Footer />
@@ -75,7 +80,13 @@ function Hero() {
       <div className="relative grid items-center gap-10 xl:grid-cols-[1.15fr_1fr] xl:gap-14">
         <div>
           <Reveal>
-            <Eyebrow>Failed payment recovery for subscription businesses</Eyebrow>
+            <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-line bg-surface/80 px-3.5 py-1.5 text-xs font-semibold text-ink-2 shadow-card backdrop-blur">
+              <span className="relative flex size-2">
+                <span className="ping-soft absolute inset-0 rounded-full bg-forest-2" />
+                <span className="relative size-2 rounded-full bg-forest-2" />
+              </span>
+              Failed payment recovery for subscription businesses
+            </div>
           </Reveal>
           <Reveal delay={80}>
             <h1 className="font-display heavy text-[clamp(48px,min(7vw,11.5vh),124px)] text-ink">
@@ -126,8 +137,16 @@ function Hero() {
                 <span className="flex items-center gap-1.5"><span className="h-0.5 w-4 rounded" style={{ background: "repeating-linear-gradient(90deg,#e2553f 0 4px,transparent 4px 7px)" }} /> Failed</span>
               </div>
             </div>
-            <div className="relative -mx-2 mt-4">
-              <RecoveryArea data={HERO_SERIES} height={220} />
+            <div className="relative -mx-2 mt-3">
+              <RecoveryArea data={HERO_SERIES} height={190} />
+            </div>
+            <div className="relative mt-3 flex items-center gap-3 rounded-2xl border border-white/10 bg-white/[.04] px-4 py-3 text-[13px] text-white/75">
+              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-revive text-ink">
+                <Sparkles className="size-3.5" />
+              </span>
+              <span>
+                Hawk held a 2am retry and picked <b className="text-white">Friday 9:14am</b>, this customer&apos;s usual payday. It went through.
+              </span>
             </div>
           </div>
           <Chip className="-top-5 left-6" r="-4deg" dur="5s" icon={<RefreshCw />} tone="bg-revive text-ink" text="Retry approved" amount="+$149" />
@@ -235,61 +254,27 @@ function Wave({ flip, color = "var(--color-night)" }: { flip?: boolean; color?: 
 }
 
 function Leak() {
-  const [mrr, setMrr] = useState(40000);
-  const lost = mrr * 0.09;
-  const back = lost * 0.62;
   return (
     <section id="leak">
       <Wave />
       <div className={cn("grain relative bg-night py-24 text-white", PAD)}>
-        <Blob seed={41} colors={["#1d5b3a", "#13150f"]} className="pointer-events-none absolute -top-20 right-0 w-[600px] opacity-80" dur={20} />
-        <div className="relative grid gap-16 xl:grid-cols-[1fr_1.1fr]">
-          <div>
-            <Reveal>
-              <Eyebrow dark>Why it matters</Eyebrow>
-              <H2>
-                About 9% of your revenue <span className="accent-dark">fails</span> every month.
-              </H2>
-              <p className="mt-8 max-w-xl text-lg leading-relaxed text-white/65">
-                Most of these customers never meant to leave. Their card expired, the bank flagged a charge, or the money landed a day late. Default retries try blindly and say nothing to the customer.
-              </p>
-            </Reveal>
-            <Reveal delay={120}>
-              <div className="mt-12 max-w-xl">
-                <div className="flex items-baseline justify-between">
-                  <label htmlFor="mrr" className="text-sm font-semibold text-white/70">Your monthly recurring revenue</label>
-                  <span className="font-display heavy text-4xl num">{usd(mrr)}</span>
-                </div>
-                <input id="mrr" type="range" min={5000} max={250000} step={5000} value={mrr} onChange={(e) => setMrr(Number(e.target.value))} className="mt-4 w-full accent-[#c6f16b]" />
-                <div className="mt-8 grid grid-cols-2 gap-4">
-                  <div className="organic-2 bg-ember/15 p-6">
-                    <div className="text-sm font-medium text-[#ff9b88]">Failing each month</div>
-                    <div className="font-display heavy mt-1 text-[44px] text-[#ff9b88] num">{usd(lost)}</div>
-                  </div>
-                  <div className="organic-3 bg-revive p-6 text-ink">
-                    <div className="text-sm font-semibold">We could recover</div>
-                    <div className="font-display heavy mt-1 text-[44px] num">{usd(back)}</div>
-                  </div>
-                </div>
-                <p className="mt-5 text-sm text-white/50">
-                  That is <b className="text-white">{usd(back * 12)}</b> a year, using the 62% average recovery rate.
-                </p>
-              </div>
-            </Reveal>
-          </div>
-          <Reveal delay={200} className="self-end">
-            <div className="organic border border-white/10 bg-white/[.04] p-8">
-              <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-lg font-semibold">Next 12 months at {usd(mrr)} MRR</span>
-                <div className="flex gap-4 text-xs text-white/60">
-                  <span className="flex items-center gap-1.5"><span className="size-3 rounded-full bg-ember/40" /> Failed</span>
-                  <span className="flex items-center gap-1.5"><span className="size-3 rounded-full bg-revive" /> Recovered</span>
-                </div>
-              </div>
-              <LeakBars mrr={mrr} />
-            </div>
+        <Blob seed={41} colors={["#1d5b3a", "#13150f"]} className="pointer-events-none absolute -top-20 right-0 w-[600px] opacity-60" dur={20} />
+        <div className="relative grid gap-10 lg:grid-cols-[1.1fr_1fr] lg:items-end">
+          <Reveal>
+            <Eyebrow dark>Why it matters</Eyebrow>
+            <H2>
+              About 9% of your revenue <span className="accent-dark">fails</span> every month.
+            </H2>
+          </Reveal>
+          <Reveal delay={100}>
+            <p className="max-w-xl text-lg leading-relaxed text-white/65">
+              Most of these customers never meant to leave. Their card expired, the bank flagged a charge, or the money landed a day late. Default retries try blindly and say nothing to the customer.
+            </p>
           </Reveal>
         </div>
+        <Reveal delay={150} className="relative mt-14">
+          <LeakCalculator />
+        </Reveal>
       </div>
       <Wave flip />
     </section>
@@ -475,6 +460,128 @@ function Compare() {
   );
 }
 
+/* --------------------------------- Features -------------------------------- */
+function Features() {
+  const features = [
+    { icon: <CalendarClock />, title: "Smart retry timing", body: "Retries land on paydays, in the customer's morning and around bank patterns, not on a fixed every-3-days rule." },
+    { icon: <ScanSearch />, title: "Decline-code playbooks", body: "Different paths for insufficient funds, expired cards, fraud flags, 3D Secure and do-not-honor codes." },
+    { icon: <Mail />, title: "Reminders in your voice", body: "Your logo, your tone and your sending domain. A gentle nudge, never a threat." },
+    { icon: <CreditCard />, title: "One-click card update", body: "Hosted by your billing provider, so customers fix their card in seconds on any device." },
+    { icon: <BarChart3 />, title: "Recovery analytics", body: "Revenue recovered, churn prevented and the best retry windows, by provider, plan and country." },
+    { icon: <ShieldCheck />, title: "Secure by design", body: "Token-based access to your billing provider. RetryHawk never sees or stores card numbers." },
+  ];
+  return (
+    <section id="features" className={cn("scroll-mt-24 py-24", PAD)}>
+      <Reveal className="max-w-3xl">
+        <Eyebrow>Features</Eyebrow>
+        <H2>Built to win back revenue, not annoy customers.</H2>
+      </Reveal>
+      <div className="mt-14 grid items-start gap-10 xl:grid-cols-[1fr_1.15fr]">
+        <div className="grid gap-3 sm:grid-cols-2">
+          {features.map((f, i) => (
+            <Reveal key={f.title} delay={i * 60}>
+              <div className={cn("group h-full border border-line bg-surface p-6 transition duration-300 hover:-translate-y-1 hover:shadow-pop", i % 3 === 0 ? "organic" : i % 3 === 1 ? "organic-2" : "organic-3")}>
+                <span className="grid size-11 place-items-center rounded-2xl bg-mint text-forest transition group-hover:bg-revive group-hover:text-night [&_svg]:size-5">{f.icon}</span>
+                <div className="mt-5 text-[17px] font-semibold tracking-tight">{f.title}</div>
+                <p className="mt-2 text-sm leading-relaxed text-muted">{f.body}</p>
+              </div>
+            </Reveal>
+          ))}
+        </div>
+        <Reveal delay={120} className="relative xl:sticky xl:top-28">
+          <OverviewSnapshot />
+          <div className="relative z-10 mx-auto -mt-16 w-[88%] sm:w-[70%] xl:absolute xl:-bottom-10 xl:-left-12 xl:mt-0 xl:w-[58%]">
+            <TimelineSnapshot />
+          </div>
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
+/* ---------------------------------- Control --------------------------------- */
+function Control() {
+  const points = [
+    "Card network limits, consent and quiet hours are enforced before anything reaches you.",
+    "Large charges, cancelling loyal customers, disputes and unclear decline codes wait for your approval.",
+    "Every decision shows the checks it ran, its risk score and safer alternatives.",
+    "If you don't answer in time, the safest option is used. A timeout never charges or cancels.",
+  ];
+  return (
+    <section id="control" className={cn("scroll-mt-24 py-24", PAD)}>
+      <div className="grid items-center gap-14 xl:grid-cols-[1fr_1.2fr]">
+        <Reveal>
+          <Eyebrow>You stay in control</Eyebrow>
+          <H2>
+            Risky calls come to <span className="accent">you</span> first.
+          </H2>
+          <p className="mt-8 max-w-xl text-lg leading-relaxed text-ink-2">
+            Most recoveries run on their own. When a decision could cost you a customer or a chargeback, RetryHawk stops and asks, with everything you need to decide in one place.
+          </p>
+          <ul className="mt-8 space-y-3">
+            {points.map((t) => (
+              <li key={t} className="flex gap-3 text-[15px]">
+                <span className="mt-0.5 grid size-6 shrink-0 place-items-center rounded-full bg-revive text-night">
+                  <Check className="size-3.5" />
+                </span>
+                {t}
+              </li>
+            ))}
+          </ul>
+        </Reveal>
+        <Reveal delay={150}>
+          <ReviewSnapshot />
+        </Reveal>
+      </div>
+    </section>
+  );
+}
+
+/* ------------------------------- Integrations ------------------------------ */
+function Integrations() {
+  const providers: [string, string, string][] = [
+    ["Stripe", "#635bff", "Live"],
+    ["Paddle", "#ffdd35", "Next"],
+    ["Chargebee", "#ff7846", "Next"],
+    ["Recurly", "#6b3fa0", "Next"],
+    ["Braintree", "#1f1f1f", "Planned"],
+    ["PayPal", "#003087", "Planned"],
+    ["Lemon Squeezy", "#ffc233", "Next"],
+    ["Adyen", "#0abf53", "Planned"],
+    ["Checkout.com", "#1f2a44", "Planned"],
+    ["Shopify", "#95bf47", "Planned"],
+    ["GoCardless", "#1c1b18", "Planned"],
+    ["Razorpay", "#3395ff", "Planned"],
+  ];
+  return (
+    <section id="integrations" className={cn("scroll-mt-24 py-24 text-center", PAD)}>
+      <Reveal>
+        <Eyebrow>Integrations</Eyebrow>
+        <H2 className="mx-auto max-w-4xl">One hawk. Every gateway you bill through.</H2>
+        <p className="mx-auto mt-6 max-w-xl text-lg text-ink-2">Connect once and RetryHawk watches declines wherever you bill. Messages go out through Postmark, Twilio and WhatsApp.</p>
+      </Reveal>
+      <div className="mx-auto mt-12 flex max-w-5xl flex-wrap justify-center gap-3">
+        {providers.map(([name, color, status], i) => (
+          <Reveal key={name} delay={i * 40}>
+            <div className="flex items-center gap-3 rounded-full border border-line bg-surface py-2 pr-5 pl-2 shadow-card transition hover:-translate-y-0.5 hover:shadow-pop">
+              <ProviderMark name={name} color={color} size={34} />
+              <span className="text-[15px] font-semibold">{name}</span>
+              <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-bold", status === "Live" ? "bg-revive text-night" : status === "Next" ? "bg-mint text-forest" : "bg-paper-2 text-muted")}>{status}</span>
+            </div>
+          </Reveal>
+        ))}
+      </div>
+      <p className="mt-8 text-sm text-muted">
+        Using something else?{" "}
+        <Link href="/contact" className="font-semibold text-forest hover:underline">
+          Tell us which gateway
+        </Link>
+        .
+      </p>
+    </section>
+  );
+}
+
 /* --------------------------------- Pricing --------------------------------- */
 function Pricing() {
   const plans = [
@@ -489,6 +596,23 @@ function Pricing() {
         <Eyebrow>Pricing</Eyebrow>
         <H2>Pays for itself in the first week.</H2>
         <p className="mx-auto mt-6 max-w-xl text-lg text-ink-2">Prefer to pay on results? Choose Performance and pay 12% of what we recover. If we recover nothing, you pay nothing.</p>
+      </Reveal>
+      <Reveal delay={80} className="relative mx-auto mt-12 max-w-5xl">
+        <div className="organic-2 flex flex-col items-start justify-between gap-6 bg-forest p-8 text-white sm:flex-row sm:items-center sm:p-10">
+          <div>
+            <div className="text-xs font-bold tracking-[0.18em] text-revive uppercase">Performance plan</div>
+            <div className="font-display heavy mt-2 text-[clamp(30px,3.4vw,48px)]">You only pay when we recover.</div>
+            <p className="mt-2 text-white/70">12% of recovered revenue. No monthly fee. Cancel any time.</p>
+          </div>
+          <div className="flex shrink-0 flex-col gap-2 sm:w-56">
+            <Link href="/signup" className="inline-flex h-12 items-center justify-center rounded-full bg-revive font-bold text-night transition hover:bg-white">
+              Start recovering free
+            </Link>
+            <Link href="/contact" className="inline-flex h-12 items-center justify-center rounded-full border-2 border-white/30 font-semibold text-white transition hover:border-white">
+              Talk to sales
+            </Link>
+          </div>
+        </div>
       </Reveal>
       <div className="relative mt-16 grid gap-6 lg:grid-cols-3">
         {plans.map((p, i) => (
@@ -552,7 +676,7 @@ function Cta() {
 function Footer() {
   const cols: [string, string[]][] = [
     ["Product", ["Smart retries", "Reminders", "Card expiry warnings", "Reports"]],
-    ["Company", ["About", "Contact", "Careers", "Status"]],
+    ["Company", ["About", "Contact", "Careers", "Docs", "Status"]],
     ["Legal", ["Privacy", "Terms", "Data processing", "Security"]],
   ];
   return (
