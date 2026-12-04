@@ -6,7 +6,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Logo } from "@/components/app/logo";
+import { Logo, NavLogo } from "@/components/app/logo";
 import { ThemeToggle } from "@/components/theme";
 import { cn } from "@/lib/cn";
 
@@ -228,8 +228,8 @@ export function MegaNav({ pad }: { pad: string }) {
   return (
     <header className={cn("fixed inset-x-0 top-0 z-40 py-4", pad)} onMouseLeave={scheduleClose}>
       <div className="relative grid h-14 grid-cols-[1fr_auto] items-center gap-6 rounded-full border border-ink/10 bg-paper/80 pr-2 pl-5 shadow-[0_8px_30px_-12px_rgba(19,21,15,.25)] backdrop-blur-xl lg:grid-cols-[1fr_auto_1fr]">
-        <Link href="/" className="justify-self-start" onClick={() => setOpen(null)}>
-          <Logo />
+        <Link href="/" aria-label="RetryHawk home" className="flex items-center justify-self-start" onClick={() => setOpen(null)}>
+          <NavLogo />
         </Link>
 
         <nav className="hidden items-center gap-1 lg:flex" aria-label="Main">
