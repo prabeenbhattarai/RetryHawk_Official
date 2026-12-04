@@ -15,9 +15,9 @@ export default function SignupPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; reason?: string } | null>(null);
   const rules = [
-    { ok: f.password.length >= 8, t: "8+ characters" },
+    { ok: f.password.length >= 10, t: "10+ characters" },
+    { ok: /[a-z]/i.test(f.password), t: "A letter" },
     { ok: /\d/.test(f.password), t: "A number" },
-    { ok: /[A-Z]/.test(f.password), t: "An uppercase letter" },
   ];
 
   // Live checks so people know before they submit.
@@ -43,7 +43,16 @@ export default function SignupPage() {
     <>
       <h1 className="font-display text-[44px] leading-none tracking-tight">Start recovering</h1>
       <p className="mt-2 text-sm text-muted">For registered businesses. Sign up with your company email and we&apos;ll verify it before you get access.</p>
-      <form onSubmit={submit} className="mt-8 space-y-4">
+      <a href={`/api/auth/google/start?company=${encodeURIComponent(f.company)}&website=${encodeURIComponent(f.website)}`}>
+        <Button type="button" variant="secondary" size="lg" className="mt-8 w-full">
+          Register with Google Workspace
+        </Button>
+      </a>
+      <p className="mt-2 text-center text-[11px] text-faint">Fastest: Google has already verified your company domain, so no email code is needed.</p>
+      <div className="my-6 flex items-center gap-3 text-[11px] text-faint">
+        <span className="h-px flex-1 bg-line" /> or with email <span className="h-px flex-1 bg-line" />
+      </div>
+      <form onSubmit={submit} className="space-y-4">
         <div className="grid grid-cols-2 gap-3">
           <Field label="Your name">
             <Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="Alex Rivera" autoFocus />

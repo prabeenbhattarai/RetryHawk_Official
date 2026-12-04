@@ -1,84 +1,69 @@
 "use client";
 
 import Link from "next/link";
-import { useRouter } from "next/navigation";
-import { useState } from "react";
-import { Button, Field, Input } from "@/components/ui";
-import { useToast } from "@/components/ui/toast";
+import { useRouter, useSearchParams } from "next/navigation";
+import { Suspense, useState } from "react";
 import { ErrorNote, PersonalEmailNotice } from "@/components/app/email-notice";
-import { ApiError, api } from "@/lib/client";
+import { Button, Field, Input } from "@/components/ui";
+import { ApiError, api, useApi } from "@/lib/client";
 
-export default function LoginPage() {
+export default function Page() {
+  return (
+    <Suspense>
+      <LoginPage />
+    </Suspense>
+  );
+}
+
+function LoginPage() {
   const router = useRouter();
-  const toast = useToast();
+  const sp = useSearchParams();
+  const next = sp.get("next");
+  const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
+  const { data: status } = useApi<{ googleEnabled: boolean }>("/api/auth/session");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [code, setCode] = useState("");
-  const [step, setStep] = useState<"creds" | "2fa">("creds");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ message: string; reason?: string } | null>(null);
+  const [error, setError] = useState<{ message: string; reason?: string } | null>(sp.get("error") ? { message: sp.get("error")!, reason: sp.get("reason") ?? undefined } : null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
     setError(null);
     setBusy(true);
     try {
-      if (step === "2fa") {
-        if (!/^\d{6}$/.test(code)) throw new ApiError("Enter the 6-digit code from your authenticator app");
-        router.push("/dashboard");
-        return;
-      }
-      const r = await api<{ requires2fa: boolean }>("/api/auth/login", { json: { email, password } });
-      if (r.requires2fa) setStep("2fa");
-      else router.push("/dashboard");
+      await api("/api/auth/login", { json: { email, password } });
+      router.push(safeNext);
+      router.refresh();
     } catch (err) {
       setError({ message: (err as Error).message, reason: err instanceof ApiError ? err.reason : undefined });
-    } finally {
       setBusy(false);
     }
   }
 
   return (
     <>
-      <h1 className="font-display text-[44px] leading-none tracking-tight">{step === "2fa" ? "Two-factor check" : "Welcome back"}</h1>
-      <p className="mt-2 text-sm text-muted">{step === "2fa" ? "Enter the code from your authenticator app." : "Sign in to see what RetryHawk recovered while you were away."}</p>
+      <h1 className="font-display text-[44px] leading-none tracking-tight">Welcome back</h1>
+      <p className="mt-2 text-sm text-muted">Sign in to see what RetryHawk recovered while you were away.</p>
 
-      {step === "creds" && (
-        <>
-          <Button
-            variant="secondary"
-            size="lg"
-            className="mt-8 w-full"
-            onClick={async () => {
-              await api("/api/auth/login", { json: { email: "founder@northwind.io", password: "google-oauth" } });
-              router.push("/dashboard");
-            }}
-            icon={<GoogleIcon />}
-          >
-            Continue with Google Workspace
-          </Button>
-          <p className="mt-2 text-center text-[11px] text-faint">Company Google Workspace accounts only. Personal Gmail isn&apos;t accepted.</p>
-          <div className="my-6 flex items-center gap-3 text-[11px] text-faint">
-            <span className="h-px flex-1 bg-line" /> or with email <span className="h-px flex-1 bg-line" />
-          </div>
-        </>
-      )}
+      <a href={`/api/auth/google/start${next ? `?next=${encodeURIComponent(safeNext)}` : ""}`} aria-disabled={status && !status.googleEnabled}>
+        <Button variant="secondary" size="lg" className="mt-8 w-full" icon={<GoogleIcon />} disabled={!!status && !status.googleEnabled} type="button">
+          Continue with Google Workspace
+        </Button>
+      </a>
+      <p className="mt-2 text-center text-[11px] text-faint">
+        {status && !status.googleEnabled ? "Google sign-in isn't set up on this server yet." : "Company Google Workspace accounts only. Personal Gmail isn't accepted."}
+      </p>
+      <div className="my-6 flex items-center gap-3 text-[11px] text-faint">
+        <span className="h-px flex-1 bg-line" /> or with email <span className="h-px flex-1 bg-line" />
+      </div>
 
-      <form onSubmit={submit} className={step === "2fa" ? "mt-8 space-y-4" : "space-y-4"}>
-        {step === "creds" ? (
-          <>
-            <Field label="Work email">
-              <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" autoFocus />
-            </Field>
-            <Field label="Password" hint={<button type="button" className="cursor-pointer hover:text-ink" onClick={() => toast({ kind: "info", title: "Reset link sent (demo)" })}>Forgot?</button>}>
-              <Input type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="••••••••" />
-            </Field>
-          </>
-        ) : (
-          <Field label="6-digit code">
-            <Input value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="123456" className="h-12 text-center font-mono text-xl tracking-[0.5em]" autoFocus />
-          </Field>
-        )}
+      <form onSubmit={submit} className="space-y-4">
+        <Field label="Work email">
+          <Input type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} placeholder="you@company.com" autoFocus />
+        </Field>
+        <Field label="Password">
+          <Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Your password" />
+        </Field>
         {error?.reason === "personal" ? (
           <PersonalEmailNotice message={error.message} email={email} />
         ) : error?.reason === "unverified" ? (
@@ -92,33 +77,18 @@ export default function LoginPage() {
           error && <ErrorNote message={error.message} />
         )}
         <Button size="lg" className="w-full" loading={busy}>
-          {step === "2fa" ? "Verify & sign in" : "Sign in"}
+          Sign in
         </Button>
       </form>
 
-      {step === "creds" && (
-        <div className="mt-6 rounded-xl border border-dashed border-line-2 bg-surface p-3 text-xs text-muted">
-          <b className="text-ink">Local demo:</b> any <i>business</i> email + 8-char password works (gmail, outlook etc. are rejected). Use an email starting with <code className="font-mono">2fa</code> to see the 2FA step.{" "}
-          <button
-            type="button"
-            className="cursor-pointer font-medium text-forest hover:underline"
-            onClick={() => {
-              setEmail("founder@northwind.io");
-              setPassword("retryhawk-demo");
-            }}
-          >
-            Fill demo account
-          </button>
-        </div>
-      )}
       <p className="mt-6 text-sm text-muted">
         New to RetryHawk?{" "}
         <Link href="/signup" className="font-medium text-ink hover:underline">
           Create a business account
         </Link>
         <span className="mx-2 text-faint">·</span>
-        <Link href="/contact" className="font-medium text-ink hover:underline">
-          Contact us
+        <Link href="/dashboard" className="font-medium text-ink hover:underline">
+          Explore the demo
         </Link>
       </p>
     </>

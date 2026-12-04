@@ -63,7 +63,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     setUserMenu(false);
   }
   const overview = useApi<OverviewData>("/api/overview?range=30d");
-  const session = useApi<{ user: { name: string; email: string } | null; merchant: { name: string; plan: string }; testMode: boolean }>("/api/auth/session");
+  const session = useApi<{ user: { name: string; email: string } | null; merchant: { name: string; plan: string }; signedIn: boolean }>("/api/auth/session");
   const reviews = useApi<{ counts: { pending: number } }>("/api/reviews?status=pending");
   const reload = useCallback(() => {
     overview.reload();

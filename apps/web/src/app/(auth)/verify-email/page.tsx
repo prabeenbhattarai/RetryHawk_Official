@@ -46,6 +46,7 @@ function VerifyEmail() {
       sessionStorage.removeItem("rh_dev_code");
       toast({ kind: "success", title: "Email verified", body: "Let's connect your billing provider." });
       router.push("/onboarding");
+      router.refresh();
     } catch (e) {
       setError((e as Error).message);
       setBusy(false);

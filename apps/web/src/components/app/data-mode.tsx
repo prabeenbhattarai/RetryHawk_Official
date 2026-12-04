@@ -4,9 +4,13 @@ import { Database, FlaskConical } from "lucide-react";
 import { useApi } from "@/lib/client";
 import { cn } from "@/lib/cn";
 
-type Status = { live: boolean; database: boolean; dryRun: boolean; stripeKey: boolean; email: string };
+type Status = { signedIn: boolean; live: boolean; database: boolean; dryRun: boolean; stripeKey: boolean; email: string };
 
-function setMode(mode: "demo" | "live") {
+function setMode(mode: "demo" | "live", signedIn: boolean) {
+  if (mode === "live" && !signedIn) {
+    window.location.href = "/login?next=/dashboard";
+    return;
+  }
   document.cookie = `rh-data=${mode}; path=/; max-age=31536000; samesite=lax`;
   window.location.reload();
 }
@@ -24,7 +28,7 @@ export function DataModeToggle() {
             type="button"
             role="radio"
             aria-checked={(m === "live") === live}
-            onClick={() => (m === "live") !== live && setMode(m)}
+            onClick={() => (m === "live") !== live && setMode(m, !!data?.signedIn)}
             className={cn("inline-flex h-7 cursor-pointer items-center gap-1 rounded-full px-2.5 transition [&_svg]:size-3", (m === "live") === live ? "bg-surface text-ink shadow-card" : "text-muted hover:text-ink")}
           >
             {m === "demo" ? <FlaskConical /> : <Database />}
@@ -32,7 +36,12 @@ export function DataModeToggle() {
           </button>
         ))}
       </div>
-      {live && data && (
+      {live && data && !data.signedIn && (
+        <a href="/login?next=/dashboard" className="rounded-full bg-amber-soft px-2 py-1 text-[10px] font-bold whitespace-nowrap text-[#8a5a0c]">
+          Sign in for live data
+        </a>
+      )}
+      {live && data?.signedIn && (
         <span
           title={data.dryRun ? "No STRIPE_SECRET_KEY: decisions, reviews and messages work, but nothing is charged or changed in Stripe." : "Stripe test key set: retries call Stripe test mode."}
           className={cn("hidden rounded-full px-2 py-1 text-[10px] font-bold whitespace-nowrap lg:inline-block", !data.database ? "bg-ember-soft text-[#9b2c1b]" : data.dryRun ? "bg-amber-soft text-[#8a5a0c]" : "bg-mint text-forest")}

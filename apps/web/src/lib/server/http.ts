@@ -19,7 +19,9 @@ export async function handle<T>(fn: () => T | Promise<T>) {
     return await ok(await fn());
   } catch (e) {
     const reason = e && typeof e === "object" && "reason" in e ? String((e as { reason?: string }).reason ?? "") || undefined : undefined;
-    return fail(e instanceof Error ? e.message : "Something went wrong", 400, reason);
+    const status = e && typeof e === "object" && "status" in e && typeof (e as { status?: unknown }).status === "number" ? (e as { status: number }).status : 400;
+    if (status >= 500) console.error(e);
+    return fail(e instanceof Error ? e.message : "Something went wrong", status, reason);
   }
 }
 

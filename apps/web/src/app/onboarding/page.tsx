@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { DnsTable } from "@/components/app/dns-table";
+import { ErrorNote } from "@/components/app/email-notice";
 import { Logo } from "@/components/app/logo";
 import { ThemeToggle } from "@/components/theme";
 import { STEP_COLOR, STEP_ICON } from "@/components/app/timeline";
@@ -12,6 +13,13 @@ import { Badge, Button, Card, Field, Input, ProviderMark, cn } from "@/component
 import { api, useApi } from "@/lib/client";
 import { usd } from "@/lib/format";
 import type { Sequence, Settings } from "@/lib/types";
+
+type StripeStatus = {
+  signedIn: boolean;
+  configured: boolean;
+  connection: { account: string; livemode: boolean; connectedAt: string; providerRetriesEnabled: boolean } | null;
+  imported?: { invoices: number; amount: number; active: number; customers: number };
+};
 
 const STEPS = [
   { t: "Connect billing", d: "Link your payment provider" },
@@ -45,10 +53,27 @@ export default function Onboarding() {
   const [verifying, setVerifying] = useState(false);
   const [live, setLive] = useState(false);
   const { data: sequences } = useApi<Sequence[]>("/api/sequences");
+  const { data: stripeStatus, reload: reloadStripe } = useApi<StripeStatus>("/api/stripe/connect/status");
+  const [connectError, setConnectError] = useState<string | null>(null);
+  const realStripe = provider === "stripe" && !!stripeStatus?.signedIn && !!stripeStatus.configured;
+  const liveConnection = realStripe ? stripeStatus?.connection : null;
+  const shownConnection = connected ?? (liveConnection ? { account: liveConnection.account, providerRetriesEnabled: liveConnection.providerRetriesEnabled } : null);
+
+  // Coming back from Stripe: /onboarding?stripe=connected&account=acct_..&imported=N, or ?stripe_error=...
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("stripe_error")) setConnectError(q.get("stripe_error"));
+    if (q.get("stripe") || q.get("stripe_error")) window.history.replaceState(null, "", "/onboarding");
+  }, []);
 
   // Import animation
   useEffect(() => {
     if (step !== 1 || imported) return;
+    if (liveConnection && stripeStatus?.imported) {
+      setProgress(100);
+      setImported(stripeStatus.imported);
+      return;
+    }
     let p = 0;
     const t = setInterval(() => {
       p += 4 + Math.random() * 9;
@@ -59,9 +84,14 @@ export default function Onboarding() {
       }
     }, 140);
     return () => clearInterval(t);
-  }, [step, imported]);
+  }, [step, imported, liveConnection, stripeStatus]);
 
   async function connect() {
+    setConnectError(null);
+    if (realStripe) {
+      window.location.href = "/api/stripe/connect/start";
+      return;
+    }
     setConnecting(true);
     const r = await api<{ account: string; providerRetriesEnabled: boolean }>("/api/onboarding", { json: { step: "connect", provider } });
     setConnected(r);
@@ -78,7 +108,18 @@ export default function Onboarding() {
     setStep((s) => s + 1);
   }
 
-  const canNext = [!!connected, !!imported, true, dns?.status === "verified", false][step];
+  async function disconnect() {
+    try {
+      await api("/api/stripe/connect/disconnect", { json: {} });
+      setConnected(null);
+      setImported(null);
+      reloadStripe();
+    } catch (e) {
+      setConnectError((e as Error).message);
+    }
+  }
+
+  const canNext = [!!shownConnection, !!imported, true, dns?.status === "verified", false][step];
   const recoverable = imported ? (imported.amount / 100) * 0.62 : 0;
 
   return (
@@ -138,15 +179,23 @@ export default function Onboarding() {
                 ))}
               </div>
               <Card className="mt-6 p-5">
-                {connected ? (
+                {shownConnection ? (
                   <div className="flex items-start gap-3">
                     <span className="grid size-9 place-items-center rounded-full bg-mint text-forest">
                       <Check className="size-4" />
                     </span>
                     <div>
                       <div className="text-[13px] font-semibold">Connected to {PROVIDERS.find((p) => p.id === provider)?.name}</div>
-                      <div className="font-mono text-[11px] text-muted">{connected.account}</div>
-                      {connected.providerRetriesEnabled && (
+                      <div className="font-mono text-[11px] text-muted">
+                        {shownConnection.account}
+                        {liveConnection && <> · {liveConnection.livemode ? "live mode" : "test mode"} · {stripeStatus?.imported?.invoices ?? 0} failed invoices imported</>}
+                      </div>
+                      {liveConnection && (
+                        <button onClick={disconnect} className="mt-1 cursor-pointer text-[11px] text-muted underline hover:text-ink">
+                          Disconnect
+                        </button>
+                      )}
+                      {shownConnection.providerRetriesEnabled && (
                         <div className="mt-2 rounded-lg bg-amber-soft px-3 py-2 text-xs text-[#8a5a0c]">
                           Heads up: Stripe Smart Retries is on. We&apos;ll help you choose who owns retries in step 3 to avoid double attempts.
                         </div>
@@ -155,15 +204,25 @@ export default function Onboarding() {
                   </div>
                 ) : connecting ? (
                   <div className="flex items-center gap-3 text-[13px] text-muted">
-                    <Loader2 className="size-4 animate-spin" /> Redirecting to {provider === "stripe" ? "connect.stripe.com" : provider} to authorize… (simulated)
+                    <Loader2 className="size-4 animate-spin" /> Redirecting to {provider === "stripe" ? "connect.stripe.com" : provider} to authorize (simulated)
                   </div>
                 ) : (
                   <div className="flex items-center justify-between gap-4">
-                    <div className="text-xs text-muted">Read invoices &amp; customers · retry payments · create billing-portal sessions</div>
+                    <div className="text-xs text-muted">
+                      Read invoices &amp; customers · retry payments · create billing-portal sessions
+                      {provider === "stripe" && stripeStatus && !realStripe && (
+                        <div className="mt-1 text-faint">{stripeStatus.signedIn ? "Stripe Connect isn't configured on this server, so this is a simulation." : "Demo mode: sign in to connect a real Stripe account."}</div>
+                      )}
+                    </div>
                     <Button onClick={connect}>Connect {PROVIDERS.find((p) => p.id === provider)?.name}</Button>
                   </div>
                 )}
               </Card>
+              {connectError && (
+                <div className="mt-3">
+                  <ErrorNote message={connectError} />
+                </div>
+              )}
             </>
           )}
 

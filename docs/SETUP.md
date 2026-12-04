@@ -114,8 +114,43 @@ npm test                    # engine, planner and runner tests
 | Owner reviews | Held steps, approve or choose an alternative, safe fallback on timeout |
 | Dashboard on real data | Overview, payments, payment detail, review queue, webhook log (Live toggle) |
 | Sequences, templates, settings, audit log on real data | Live, validated on save, every change audited |
+| Accounts | Work-email sign-up with a 6-digit code, scrypt passwords, lockout after 5 failures, 30-day sessions stored as hashes |
+| Google Workspace | Register or sign in with a company Google account (personal Gmail refused); colleagues on the same domain join as viewers |
+| Stripe Connect | Merchants connect their own Stripe, the last 90 days of failed invoices are imported, disconnect from the app or from Stripe |
 | Twilio SMS and WhatsApp | **Next** |
-| Stripe Connect OAuth for other merchants | Later |
+
+## Signing in
+
+The Live toggle needs a signed-in user, and live data is always scoped to that user's company.
+
+- **Seeded owner:** set `SEED_OWNER_PASSWORD` in `packages/db/.env` (10+ characters, letters and a number), run `npm run db:seed`, then sign in as `founder@northwind.io`. Re-seeding never resets an existing password.
+- **New account:** `/signup` with an email on your company domain. Without `RESEND_API_KEY` the code is printed to the server log and shown on the page in development.
+
+## Google Workspace sign-in
+
+1. [console.cloud.google.com](https://console.cloud.google.com) > create a project > **APIs & Services > OAuth consent screen**: user type External, app name RetryHawk, scopes `openid`, `email`, `profile`.
+2. **Credentials > Create credentials > OAuth client ID**, type Web application.
+3. Authorised redirect URI: `http://localhost:3000/api/auth/google/callback` (add your Vercel URL the same way later).
+4. Put the client id and secret in `apps/web/.env.local` as `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, restart `npm run dev`.
+
+Only accounts that Google reports as part of a Workspace (`hd` claim) are accepted. The first person from a domain becomes the owner; later colleagues join that company as viewers.
+
+## Connecting a merchant's Stripe (Stripe Connect)
+
+This is how other businesses connect their Stripe to RetryHawk. Your own test key from step 2 is still used for the platform itself.
+
+1. Stripe dashboard (test mode) > **Settings > Connect**, finish the platform profile.
+2. **Connect > Onboarding options > OAuth**: turn on OAuth for Standard accounts, copy the `ca_...` client id into `STRIPE_CONNECT_CLIENT_ID`, and add the redirect URI `http://localhost:3000/api/stripe/connect/callback`.
+3. Webhooks for connected accounts. Locally:
+
+   ```bash
+   stripe listen --forward-connect-to localhost:3000/api/webhooks/stripe
+   ```
+
+   Put the printed secret in `STRIPE_CONNECT_WEBHOOK_SECRET`. In production, add an endpoint with "Listen to events on Connected accounts" for `invoice.payment_failed`, `invoice.paid`, `invoice.payment_succeeded`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.dispute.created`, `account.application.deauthorized`.
+4. Sign in, open `/onboarding`, pick Stripe, **Connect Stripe**. After you approve, RetryHawk imports open invoices that failed in the last 90 days and plans their recovery.
+
+Disconnecting (onboarding page, or removing the app in Stripe) stops all work on that account.
 
 ## Deploying (Vercel + Neon)
 

@@ -72,6 +72,7 @@ model Merchant {
   currency     String   @default("USD")
   timezone     String   @default("Australia/Sydney")
   plan         String   @default("starter")
+  website      String?
   retryMode    String   @default("own") // "own" | "messaging_only"
   /// Owner review thresholds (ReviewPolicy in @retryhawk/core)
   reviewPolicy Json
@@ -113,14 +114,22 @@ model Template {
 }
 
 model User {
-  id         String    @id @default(cuid())
-  merchantId String
-  email      String    @unique
-  name       String
-  role       String    @default("owner") // owner | admin | viewer
-  twoFactor  Boolean   @default(false)
-  verifiedAt DateTime?
-  createdAt  DateTime  @default(now())
+  id                String             @id @default(cuid())
+  merchantId        String
+  email             String             @unique
+  name              String
+  role              String             @default("owner") // owner | admin | viewer
+  twoFactor         Boolean            @default(false)
+  verifiedAt        DateTime?
+  passwordHash      String?
+  /// Google account id (OpenID "sub") for Google Workspace sign-in
+  googleSub         String?            @unique
+  failedLogins      Int                @default(0)
+  lockedUntil       DateTime?
+  lastLoginAt       DateTime?
+  sessions          Session[]
+  verificationCodes VerificationCode[]
+  createdAt         DateTime           @default(now())
 
   merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
 
@@ -323,6 +332,7 @@ model Message {
   deliveredAt       DateTime?
   openedAt          DateTime?
   clickedAt         DateTime?
+  error             String?
 
   failedPayment FailedPayment @relation(fields: [failedPaymentId], references: [id], onDelete: Cascade)
 
@@ -385,4 +395,47 @@ model AuditLog {
   merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
 
   @@index([merchantId, at])
+}
+
+model Session {
+  id         String   @id @default(cuid())
+  userId     String
+  /// sha256 of the cookie token; the token itself is never stored
+  tokenHash  String   @unique
+  createdAt  DateTime @default(now())
+  expiresAt  DateTime
+  lastSeenAt DateTime @default(now())
+  userAgent  String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationCode {
+  id        String    @id @default(cuid())
+  userId    String
+  purpose   String    @default("signup")
+  codeHash  String
+  attempts  Int       @default(0)
+  expiresAt DateTime
+  usedAt    DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, purpose])
+}
+
+model ContactRequest {
+  id        String   @id @default(cuid())
+  name      String
+  email     String
+  business  String
+  website   String?
+  revenue   String?
+  provider  String?
+  message   String?
+  status    String   @default("new")
+  createdAt DateTime @default(now())
 }

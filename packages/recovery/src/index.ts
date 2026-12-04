@@ -8,4 +8,6 @@ export * from "./links";
 export * from "./messaging";
 export * from "./runner";
 export * from "./settings";
+export * from "./accounts";
+export * from "./stripe-connect";
 export * from "./stripe-actions";

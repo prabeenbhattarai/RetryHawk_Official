@@ -1,6 +1,7 @@
 import { isDryRun } from "@retryhawk/recovery";
 import { prisma } from "@retryhawk/db";
 import { isLive } from "@/server/live";
+import { currentSession } from "@/server/session";
 
 // Small status read for the dashboard's data switch.
 export async function GET() {
@@ -14,7 +15,9 @@ export async function GET() {
       database = false;
     }
   }
+  const session = await currentSession().catch(() => null);
   return Response.json({
+    signedIn: !!session,
     live,
     database,
     dryRun: isDryRun(),

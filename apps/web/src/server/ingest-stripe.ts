@@ -2,7 +2,7 @@ import "server-only";
 import type Stripe from "stripe";
 import { approxUsd, buildPlan, classifyDecline, decide, pickSequence, timezoneForCountry, type PlanStep, type StepKind } from "@retryhawk/core";
 import { prisma, type Connection, type Prisma } from "@retryhawk/db";
-import { decisionContextFrom, stripe as stripeClient } from "@retryhawk/recovery";
+import { decisionContextFrom, markConnectionRevoked, stripe as stripeClient, stripeAccountOpts } from "@retryhawk/recovery";
 
 // Stripe webhook ingest.
 //
@@ -50,7 +50,12 @@ export async function ingestStripeEvent(event: Stripe.Event): Promise<IngestResu
     return { status, detail, paymentId };
   };
 
+  if (event.type === "account.application.deauthorized") {
+    await markConnectionRevoked(accountId);
+    return finish("processed", `Stripe account ${accountId} removed RetryHawk`);
+  }
   if (!connection) return finish("ignored", `No merchant is connected for Stripe account "${accountId}". Run the db seed or connect the account.`);
+  if (connection.status !== "active") return finish("ignored", `The connection for ${accountId} is ${connection.status}`);
   if (event.livemode && !connection.livemode) return finish("ignored", "Live-mode event received on a test-mode connection");
 
   try {
@@ -90,15 +95,16 @@ interface DeclineDetails {
 }
 
 /** The invoice event doesn't say why it failed. Look up the payment attempt behind it. */
-async function fetchDeclineDetails(invoice: Stripe.Invoice): Promise<DeclineDetails> {
+async function fetchDeclineDetails(invoice: Stripe.Invoice, accountId: string): Promise<DeclineDetails> {
   const stripe = stripeClient();
   if (!stripe || !invoice.id) return { source: "STRIPE_SECRET_KEY not set, decline code unknown" };
   try {
-    const payments = await stripe.invoicePayments.list({ invoice: invoice.id, limit: 5 });
+    const opts = stripeAccountOpts(accountId);
+    const payments = await stripe.invoicePayments.list({ invoice: invoice.id, limit: 5 }, opts);
     const latest = [...payments.data].sort((a, b) => b.created - a.created).find((p) => p.payment.type === "payment_intent" && p.payment.payment_intent);
     const piRef = latest?.payment.payment_intent;
     if (!piRef) return { source: "No PaymentIntent on this invoice yet" };
-    const pi = await stripe.paymentIntents.retrieve(typeof piRef === "string" ? piRef : piRef.id, { expand: ["latest_charge"] });
+    const pi = await stripe.paymentIntents.retrieve(typeof piRef === "string" ? piRef : piRef.id, { expand: ["latest_charge"] }, opts);
     const lpe = pi.last_payment_error;
     const charge = typeof pi.latest_charge === "object" ? pi.latest_charge : null;
     const raw = lpe?.decline_code ?? lpe?.code ?? charge?.failure_code ?? undefined;
@@ -126,7 +132,7 @@ async function onInvoiceFailed(event: Stripe.Event, conn: Connection) {
   const finalization = inv.last_finalization_error;
   const details: DeclineDetails = finalization?.decline_code || finalization?.code
     ? { declineCode: finalization.decline_code ?? finalization.code ?? undefined, networkAdvice: finalization.network_advice_code ?? null, source: "invoice last_finalization_error" }
-    : await fetchDeclineDetails(inv);
+    : await fetchDeclineDetails(inv, conn.externalAccountId);
   const declineCode = details.declineCode ?? "generic_decline";
   const info = classifyDecline(declineCode);
   const failedAt = new Date(event.created * 1000);
@@ -292,7 +298,7 @@ async function onDispute(event: Stripe.Event, conn: Connection) {
   if (!stripe) return { status: "ignored" as const, detail: "Need STRIPE_SECRET_KEY to link disputes to customers" };
   const chargeId = idOf(dispute.charge as string | Stripe.Charge);
   if (!chargeId) return { status: "ignored" as const, detail: "Dispute has no charge" };
-  const charge = await stripe.charges.retrieve(chargeId);
+  const charge = await stripe.charges.retrieve(chargeId, {}, stripeAccountOpts(conn.externalAccountId));
   const customerExt = idOf(charge.customer as string | Stripe.Customer | null);
   if (!customerExt) return { status: "ignored" as const, detail: "Charge has no customer" };
   const open = event.type === "charge.dispute.created";

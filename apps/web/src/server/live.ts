@@ -6,6 +6,7 @@ import { prisma, type Prisma } from "@retryhawk/db";
 import { approveReview, manualAction, previewNextDecision, rejectReview, runNextStep, type ManualAction } from "@retryhawk/recovery";
 import type { Card, Channel, Customer, DeclineCategory, FailedPayment, OverviewData, ReviewItem, ScheduledJob, TimelineEvent, WebhookEvent } from "@/lib/types";
 import { ingestStripeEvent } from "./ingest-stripe";
+import { requireMerchant } from "./session";
 
 // Live data: the same API shapes as the demo store, read from Postgres and
 // acted on through @retryhawk/recovery. Chosen per browser with the rh-data cookie.
@@ -14,13 +15,9 @@ export async function isLive() {
   return (await cookies()).get("rh-data")?.value === "live";
 }
 
-/** Until sign-in is wired to the database, the dashboard shows the dev merchant. */
+/** Live data always belongs to the signed-in user's merchant. */
 async function merchantId() {
-  const id = process.env.RETRYHAWK_MERCHANT_ID;
-  if (id) return id;
-  const m = await prisma().merchant.findFirst({ orderBy: { createdAt: "asc" } });
-  if (!m) throw new Error("No merchant in the database. Run `npm run db:seed`.");
-  return m.id;
+  return (await requireMerchant()).merchant.id;
 }
 
 const DAY = 86_400_000;
@@ -162,7 +159,8 @@ export async function livePayment(id: string) {
 
 type DashboardAction = ManualAction | { action: "card_updated" } | { action: "retry_now"; outcome?: string } | { action: "run_next"; outcome?: string };
 
-export async function liveAct(id: string, a: DashboardAction, actor = "Alex Rivera") {
+export async function liveAct(id: string, a: DashboardAction, actorName?: string) {
+  const actor = actorName ?? (await requireMerchant()).user.name;
   if (!(await loadRow(id))) throw new Error("Payment not found");
   let message: string;
   if (a.action === "card_updated") {
@@ -283,7 +281,8 @@ export async function liveReviews(status: string) {
   };
 }
 
-export async function liveReviewAct(id: string, body: { action: "approve" | "reject"; alternative?: number; note?: string }, actor = "Alex Rivera") {
+export async function liveReviewAct(id: string, body: { action: "approve" | "reject"; alternative?: number; note?: string }) {
+  const actor = (await requireMerchant()).user.name;
   const mid = await merchantId();
   const r = await prisma().review.findFirst({ where: { id, merchantId: mid } });
   if (!r) throw new Error("Review not found");
@@ -310,7 +309,8 @@ export async function liveWebhooks(): Promise<WebhookEvent[]> {
 }
 
 export async function liveReplay(id: string): Promise<WebhookEvent> {
-  const w = await prisma().webhookEvent.findUniqueOrThrow({ where: { id } });
+  const mid = await merchantId();
+  const w = await prisma().webhookEvent.findFirstOrThrow({ where: { id, merchantId: mid } });
   const r = await ingestStripeEvent(w.payload as unknown as Stripe.Event);
   return { id: `${w.id}_replay`, provider: w.provider, externalId: w.externalEventId, type: w.type, receivedAt: new Date().toISOString(), status: r.status === "duplicate" ? "duplicate" : r.status === "failed" ? "failed" : "processed", latencyMs: 1, payload: { result: r.detail } };
 }

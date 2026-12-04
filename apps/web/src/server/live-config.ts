@@ -3,6 +3,7 @@ import { DEFAULT_SEQUENCE_STEPS, renderTemplate, type PlanStep, type ReviewPolic
 import { prisma, type Prisma } from "@retryhawk/db";
 import { appUrl, ensureDefaultTemplates, readPolicy, readSettings, sendMessage, type MerchantSettings } from "@retryhawk/recovery";
 import type { AuditLog, DeclineCategory, Sequence, SequenceStep, Settings, Template } from "@/lib/types";
+import { requireMerchant } from "./session";
 
 // Live (database) versions of the configuration screens: sequences,
 // templates, settings and the audit log. Same shapes as the demo store, so
@@ -11,17 +12,14 @@ import type { AuditLog, DeclineCategory, Sequence, SequenceStep, Settings, Templ
 const json = (v: unknown) => v as Prisma.InputJsonValue;
 const CATEGORIES: DeclineCategory[] = ["SOFT", "HARD", "AUTH_REQUIRED", "FRAUD", "UNKNOWN"];
 const STEP_TYPES = ["retry", "email", "sms", "whatsapp", "final"] as const;
-const ACTOR = "Alex Rivera";
 
 async function merchant() {
-  const id = process.env.RETRYHAWK_MERCHANT_ID;
-  const m = id ? await prisma().merchant.findUnique({ where: { id } }) : await prisma().merchant.findFirst({ orderBy: { createdAt: "asc" } });
-  if (!m) throw new Error("No merchant in the database. Run `npm run db:seed`.");
-  return m;
+  return (await requireMerchant()).merchant;
 }
 
 async function audit(merchantId: string, action: string, entity: string, entityId: string, meta?: string) {
-  await prisma().auditLog.create({ data: { merchantId, actor: ACTOR, action, entity, entityId, meta } });
+  const actor = (await requireMerchant()).user.name;
+  await prisma().auditLog.create({ data: { merchantId, actor, action, entity, entityId, meta } });
 }
 
 class ValidationError extends Error {}
