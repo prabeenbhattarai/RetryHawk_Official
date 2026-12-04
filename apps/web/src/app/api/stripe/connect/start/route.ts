@@ -6,8 +6,8 @@ import { currentSession } from "@/server/session";
 // GET /api/stripe/connect/start: send the signed-in owner to Stripe to approve access.
 export async function GET(req: Request) {
   const s = await currentSession();
-  if (!s) return Response.redirect(new URL("/login?next=/onboarding", req.url), 303);
-  if (!connectConfigured()) return Response.redirect(new URL("/onboarding?stripe_error=" + encodeURIComponent("Stripe Connect isn't set up yet (STRIPE_CONNECT_CLIENT_ID)."), req.url), 303);
+  if (!s) return Response.redirect(new URL("/login?next=/dashboard", req.url), 303);
+  if (!connectConfigured()) return Response.redirect(new URL("/dashboard?stripe_error=" + encodeURIComponent("Stripe Connect isn't set up yet (STRIPE_CONNECT_CLIENT_ID)."), req.url), 303);
   if (!["owner", "admin"].includes(s.user.role)) return Response.redirect(new URL("/dashboard?error=" + encodeURIComponent("Only owners and admins can connect Stripe."), req.url), 303);
   const state = randomBytes(16).toString("base64url");
   (await cookies()).set("rh_stripe_state", state, { httpOnly: true, secure: process.env.NODE_ENV === "production", sameSite: "lax", path: "/api/stripe/connect", maxAge: 900 });

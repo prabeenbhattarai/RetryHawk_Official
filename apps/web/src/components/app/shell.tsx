@@ -13,7 +13,7 @@ import type { OverviewData } from "@/lib/types";
 import { Avatar, Button, Kbd, cn } from "@/components/ui";
 import { Logo } from "./logo";
 import { ThemeToggle } from "@/components/theme";
-import { DataModeToggle } from "./data-mode";
+import { LiveStatus } from "./data-mode";
 import { CommandPalette } from "./command-palette";
 import { SimulateModal } from "./simulate-modal";
 
@@ -49,7 +49,9 @@ const NAV: { group: string; items: NavItem[] }[] = [
   },
 ];
 
-export function AppShell({ children }: { children: ReactNode }) {
+export type ShellAccount = { name: string; email: string; role: string; merchant: string; plan: string };
+
+export function AppShell({ children, account, setup }: { children: ReactNode; account: ShellAccount; setup?: boolean }) {
   const pathname = usePathname();
   const router = useRouter();
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -63,7 +65,6 @@ export function AppShell({ children }: { children: ReactNode }) {
     setUserMenu(false);
   }
   const overview = useApi<OverviewData>("/api/overview?range=30d");
-  const session = useApi<{ user: { name: string; email: string } | null; merchant: { name: string; plan: string }; signedIn: boolean }>("/api/auth/session");
   const reviews = useApi<{ counts: { pending: number } }>("/api/reviews?status=pending");
   const reload = useCallback(() => {
     overview.reload();
@@ -84,7 +85,8 @@ export function AppShell({ children }: { children: ReactNode }) {
 
   const isActive = (href: string) => (href === "/dashboard" ? pathname === href : pathname.startsWith(href));
   const k = overview.data?.kpis;
-  const user = session.data?.user ?? { name: "Alex Rivera", email: "founder@northwind.io" };
+  const user = account;
+  const initials = account.merchant.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "RH";
 
   return (
     <div className="flex min-h-screen">
@@ -97,10 +99,10 @@ export function AppShell({ children }: { children: ReactNode }) {
           </Link>
         </div>
         <button className="mx-3 mb-3 flex cursor-pointer items-center gap-2.5 rounded-xl border border-white/10 bg-white/[.04] px-3 py-2 text-left transition hover:bg-white/[.07]">
-          <span className="grid size-7 place-items-center rounded-lg bg-forest text-[11px] font-bold text-revive">NW</span>
+          <span className="grid size-7 place-items-center rounded-lg bg-forest text-[11px] font-bold text-revive">{initials}</span>
           <span className="min-w-0 flex-1">
-            <span className="block truncate text-[13px] font-medium">{session.data?.merchant.name ?? "Northwind Labs"}</span>
-            <span className="block text-[11px] text-white/45 capitalize">{session.data?.merchant.plan ?? "growth"} plan · Stripe</span>
+            <span className="block truncate text-[13px] font-medium">{account.merchant}</span>
+            <span className="block text-[11px] text-white/45 capitalize">{account.plan} plan · {account.role}</span>
           </span>
           <ChevronsUpDown className="size-3.5 text-white/40" />
         </button>
@@ -122,7 +124,7 @@ export function AppShell({ children }: { children: ReactNode }) {
                     {active && <span className="absolute top-2 bottom-2 -left-3 w-[3px] rounded-r bg-revive" />}
                     <span className={cn(active ? "text-revive" : "text-white/45 group-hover:text-white/80")}>{it.icon}</span>
                     <span className="flex-1">{it.label}</span>
-                    {it.badge === "active" && k && <span className="num rounded-md bg-ember/90 px-1.5 text-[10px] font-semibold text-white">{k.activeCount}</span>}
+                    {it.badge === "active" && !!k?.activeCount && <span className="num rounded-md bg-ember/90 px-1.5 text-[10px] font-semibold text-white">{k.activeCount}</span>}
                     {it.badge === "new" && <span className="rounded-md bg-revive/15 px-1.5 text-[10px] font-semibold text-revive">Live</span>}
                     {it.badge === "reviews" && !!reviews.data?.counts.pending && <span className="num rounded-md bg-amber px-1.5 text-[10px] font-semibold text-night">{reviews.data.counts.pending}</span>}
                   </Link>
@@ -152,14 +154,15 @@ export function AppShell({ children }: { children: ReactNode }) {
                 <Link href="/dashboard/settings" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] text-white/80 hover:bg-white/10" onClick={() => setUserMenu(false)}>
                   <Settings className="size-4" /> Account settings
                 </Link>
-                <Link href="/onboarding" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] text-white/80 hover:bg-white/10" onClick={() => setUserMenu(false)}>
-                  <Zap className="size-4" /> Replay onboarding
+                <Link href="/dashboard/integrations" className="flex items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] text-white/80 hover:bg-white/10" onClick={() => setUserMenu(false)}>
+                  <Zap className="size-4" /> Connections
                 </Link>
                 <button
                   className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] text-white/80 hover:bg-white/10"
                   onClick={async () => {
                     await api("/api/auth/logout", { json: {} });
                     router.push("/login");
+                    router.refresh();
                   }}
                 >
                   <LogOut className="size-4" /> Sign out
@@ -186,7 +189,7 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Kbd>K</Kbd>
           </button>
           <div className="flex-1" />
-          <DataModeToggle />
+          <LiveStatus />
           <span className="hidden shrink-0 items-center gap-1.5 text-[11px] whitespace-nowrap text-muted xl:inline-flex">
             <span className="size-2 animate-pulse-dot rounded-full bg-revive-2" /> Webhooks healthy
           </span>
@@ -200,9 +203,11 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Bell className="size-4" />
             <span className="absolute top-2 right-2 size-1.5 rounded-full bg-ember" />
           </button>
-          <Button variant="primary" size="sm" className="shrink-0" icon={<Activity className="size-3.5" />} onClick={() => setSimOpen(true)} aria-label="Simulate failure">
-            <span className="hidden md:inline">Simulate failure</span>
-          </Button>
+          {!setup && (
+            <Button variant="primary" size="sm" className="shrink-0" icon={<Activity className="size-3.5" />} onClick={() => setSimOpen(true)} aria-label="Simulate failure">
+              <span className="hidden md:inline">Simulate failure</span>
+            </Button>
+          )}
         </header>
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
       </div>

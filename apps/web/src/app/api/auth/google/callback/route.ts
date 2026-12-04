@@ -22,7 +22,7 @@ export async function GET(req: Request) {
     const r = await loginWithGoogle(profile, { name: saved.company, website: saved.website });
     const s = await createSession(r.userId, req.headers.get("user-agent"));
     await setSessionCookies(s.token, s.maxAgeSeconds);
-    return Response.redirect(new URL(r.created && !r.joinedExisting ? "/onboarding" : saved.next || "/dashboard", req.url), 303);
+    return Response.redirect(new URL(saved.next || "/dashboard", req.url), 303);
   } catch (e) {
     if (e instanceof AuthError) return fail(e.message, e.reason);
     console.error("[google sign-in]", e);

@@ -74,7 +74,7 @@ const MENUS: Menu[] = [
         </span>
       </Link>
     ),
-    footer: { label: "See the full demo dashboard", href: "/dashboard" },
+    footer: { label: "Create your account", href: "/signup" },
   },
   {
     id: "solutions",

@@ -9,11 +9,11 @@ export async function GET(req: Request) {
   const jar = await cookies();
   const expected = jar.get("rh_stripe_state")?.value;
   jar.delete({ name: "rh_stripe_state", path: "/api/stripe/connect" });
-  const back = (q: string) => Response.redirect(new URL(`/onboarding?${q}`, req.url), 303);
+  const back = (q: string) => Response.redirect(new URL(`/dashboard?${q}`, req.url), 303);
 
   if (url.searchParams.get("error")) return back(`stripe_error=${encodeURIComponent(url.searchParams.get("error_description") ?? "Connection cancelled")}`);
   const s = await currentSession();
-  if (!s) return Response.redirect(new URL("/login?next=/onboarding", req.url), 303);
+  if (!s) return Response.redirect(new URL("/login?next=/dashboard", req.url), 303);
   if (!expected || url.searchParams.get("state") !== expected) return back(`stripe_error=${encodeURIComponent("Connection check failed. Please try again.")}`);
   const code = url.searchParams.get("code");
   if (!code) return back(`stripe_error=${encodeURIComponent("Stripe didn't return a code.")}`);

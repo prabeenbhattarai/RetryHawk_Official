@@ -86,10 +86,6 @@ function LoginPage() {
         <Link href="/signup" className="font-medium text-ink hover:underline">
           Create a business account
         </Link>
-        <span className="mx-2 text-faint">·</span>
-        <Link href="/dashboard" className="font-medium text-ink hover:underline">
-          Explore the demo
-        </Link>
       </p>
     </>
   );

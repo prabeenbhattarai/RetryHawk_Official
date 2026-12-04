@@ -6,13 +6,14 @@ import { prisma, type Prisma } from "@retryhawk/db";
 import { approveReview, manualAction, previewNextDecision, rejectReview, runNextStep, type ManualAction } from "@retryhawk/recovery";
 import type { Card, Channel, Customer, DeclineCategory, FailedPayment, OverviewData, ReviewItem, ScheduledJob, TimelineEvent, WebhookEvent } from "@/lib/types";
 import { ingestStripeEvent } from "./ingest-stripe";
-import { requireMerchant } from "./session";
+import { SESSION_COOKIE, requireMerchant } from "./session";
 
 // Live data: the same API shapes as the demo store, read from Postgres and
 // acted on through @retryhawk/recovery. Chosen per browser with the rh-data cookie.
 
+/** Signed-in browsers always get their company's real data; the in-memory demo store only serves signed-out calls. */
 export async function isLive() {
-  return (await cookies()).get("rh-data")?.value === "live";
+  return !!(await cookies()).get(SESSION_COOKIE)?.value;
 }
 
 /** Live data always belongs to the signed-in user's merchant. */

@@ -108,8 +108,8 @@ function Hero() {
                   <ArrowRight className="size-4" />
                 </span>
               </Link>
-              <Link href="/dashboard" className="inline-flex h-12 items-center rounded-full border-2 border-ink px-7 text-[16px] font-semibold text-ink transition hover:bg-ink hover:text-paper">
-                See the demo dashboard
+              <Link href="/login" className="inline-flex h-12 items-center rounded-full border-2 border-ink px-7 text-[16px] font-semibold text-ink transition hover:bg-ink hover:text-paper">
+                Sign in to your dashboard
               </Link>
             </div>
             <p className="mt-4 text-sm text-muted">Free until we recover your first $500. Business email required.</p>

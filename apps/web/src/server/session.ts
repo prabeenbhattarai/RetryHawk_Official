@@ -29,11 +29,9 @@ export async function setSessionCookies(token: string, maxAgeSeconds: number) {
   const jar = await cookies();
   const secure = process.env.NODE_ENV === "production";
   jar.set(SESSION_COOKIE, token, { httpOnly: true, secure, sameSite: "lax", path: "/", maxAge: maxAgeSeconds });
-  jar.set("rh-data", "live", { secure, sameSite: "lax", path: "/", maxAge: 31_536_000 });
 }
 
 export async function clearSessionCookies() {
   const jar = await cookies();
   jar.delete(SESSION_COOKIE);
-  jar.set("rh-data", "demo", { sameSite: "lax", path: "/", maxAge: 31_536_000 });
 }
