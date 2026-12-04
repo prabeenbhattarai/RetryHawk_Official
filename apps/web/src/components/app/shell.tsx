@@ -59,10 +59,12 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
   const [userMenu, setUserMenu] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [navPath, setNavPath] = useState(pathname);
+  const [connectedNote, setConnectedNote] = useState<number | null>(null);
   if (navPath !== pathname) {
     setNavPath(pathname);
     setMobileNav(false);
     setUserMenu(false);
+    setConnectedNote(null);
   }
   const overview = useApi<OverviewData>("/api/overview?range=30d");
   const reviews = useApi<{ counts: { pending: number } }>("/api/reviews?status=pending");
@@ -72,8 +74,22 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
   }, [overview, reviews]);
   useOnChange(reload);
 
+  // Keep the setup screen in step with the real connection. The layout decides it on the
+  // server, but it isn't re-rendered on client navigation, so check on each page change
+  // and refresh when it's out of date (disconnected here, in another tab, or from Stripe).
+  const connection = useApi<{ connected: boolean; database: boolean }>("/api/live/status");
+  const reloadConnection = connection.reload;
+  useEffect(() => {
+    reloadConnection();
+  }, [pathname, reloadConnection]);
+  useOnChange(reloadConnection);
+  const isConnected = connection.data?.database ? connection.data.connected : undefined;
+  useEffect(() => {
+    if (isConnected === undefined) return;
+    if (isConnected === !!setup) router.refresh();
+  }, [isConnected, setup, router]);
+
   // Back from Stripe Connect: /dashboard?stripe=connected&imported=N
-  const [connectedNote, setConnectedNote] = useState<number | null>(null);
   useEffect(() => {
     const q = new URLSearchParams(window.location.search);
     if (q.get("stripe") !== "connected") return;

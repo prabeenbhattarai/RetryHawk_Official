@@ -5,7 +5,7 @@ import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/app/shell";
 import { Badge, Button, Card, Field, Input, Modal, ProviderMark, Segmented, Skeleton, cn } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
-import { api, useApi } from "@/lib/client";
+import { api, notifyChange, useApi } from "@/lib/client";
 import { openStripeConnect } from "@/lib/stripe-connect";
 import { ago } from "@/lib/format";
 import type { Integration } from "@/lib/types";
@@ -42,6 +42,7 @@ export default function IntegrationsPage() {
           setBusy(false);
           setTarget(null);
           reload();
+          notifyChange();
           if (r.ok) toast({ kind: "success", title: "Stripe connected", body: `${r.imported} failed invoice${r.imported === 1 ? "" : "s"} imported from the last 90 days.` });
           else toast({ kind: "info", title: r.error });
         },
@@ -56,6 +57,7 @@ export default function IntegrationsPage() {
     try {
       const r = await api<Integration>(`/api/integrations/${i.id}`, { json: { connect } });
       setData((d) => d?.map((x) => (x.id === r.id ? r : x)));
+      if (i.id === "stripe") notifyChange(); // the dashboard asks to connect again
       toast({ kind: "success", title: connect ? `${i.name} connected` : `${i.name} disconnected`, body: connect && i.category === "billing" ? "Backfilling the last 90 days of failed invoices…" : undefined });
       setTarget(null);
       setKey("");

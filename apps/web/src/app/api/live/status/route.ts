@@ -16,7 +16,11 @@ export async function GET() {
     }
   }
   const session = await currentSession().catch(() => null);
+  const connected = session && database ? (await prisma().connection.count({ where: { merchantId: session.merchant.id, provider: "stripe", status: "active" } })) > 0 : false;
+  const key = process.env.STRIPE_SECRET_KEY?.trim() ?? "";
   return Response.json({
+    connected,
+    keyMode: key.startsWith("sk_live_") ? "live" : key ? "test" : null,
     signedIn: !!session,
     live,
     database,
