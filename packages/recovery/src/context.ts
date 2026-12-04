@@ -1,5 +1,6 @@
-import { DEFAULT_POLICY, approxUsd, timezoneForCountry, type DecisionContext, type ReviewPolicy, type StepKind } from "@retryhawk/core";
+import { approxUsd, timezoneForCountry, type DecisionContext, type StepKind } from "@retryhawk/core";
 import type { Connection, Customer, FailedPayment, Merchant } from "@retryhawk/db";
+import { readPolicy, readSettings } from "./settings";
 
 // Builds the decision engine's input from database rows. The worker will
 // use the same function, so decisions are identical wherever they run.
@@ -10,7 +11,12 @@ export function decisionContextFrom(
   now: Date,
 ): DecisionContext {
   const { payment: p, customer: c, merchant: m } = rows;
-  const policy = { ...DEFAULT_POLICY, ...((m.reviewPolicy as Partial<ReviewPolicy> | null) ?? {}) };
+  const settings = readSettings(m);
+  const policy = readPolicy(m);
+  // "Respect quiet hours" off: an empty quiet window means the engine never defers for night time.
+  if (!settings.retry.respectQuietHours) policy.quietEndHour = policy.quietStartHour;
+  // "Payday-aware retries" off: steps keep their planned time.
+  if (!settings.retry.paydayAware) step = { ...step, smart: false };
   return {
     now,
     step,

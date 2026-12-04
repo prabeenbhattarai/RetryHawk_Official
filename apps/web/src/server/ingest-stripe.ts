@@ -192,7 +192,7 @@ async function onInvoiceFailed(event: Stripe.Event, conn: Connection) {
       cardFunding: card?.funding ?? null,
       failedAt,
       sequenceId: seq?.id,
-      jobs: { create: plan.map((j) => ({ stepId: j.stepId, type: j.type, label: j.label, runAt: j.runAt, smart: !!j.smart })) },
+      jobs: { create: plan.map((j) => ({ stepId: j.stepId, type: j.type, label: j.label, runAt: j.runAt, smart: !!j.smart, templateKey: j.templateId ?? null })) },
       events: {
         create: [
           { at: failedAt, type: "webhook", title: "invoice.payment_failed received", detail: `Stripe event ${event.id}, signature verified, stored once`, result: "info", actor: "Stripe" },

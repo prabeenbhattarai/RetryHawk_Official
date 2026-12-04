@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { DEFAULT_POLICY, DEFAULT_SEQUENCE_STEPS, buildPlan, classifyDecline } from "@retryhawk/core";
 import { prisma } from "@retryhawk/db";
 import { approveReview, expireReviews, manualAction, rejectReview, runDue, runNextStep } from "./runner";
+import { ensureDefaultTemplates } from "./settings";
 import { signPaymentLink, verifyPaymentLink } from "./links";
 import { renderMessage } from "./messaging";
 
@@ -15,6 +16,7 @@ async function reset() {
   await db.$executeRawUnsafe(`TRUNCATE "Merchant" CASCADE`);
   await db.merchant.create({ data: { id: MERCHANT, name: "Test Co", reviewPolicy: { ...DEFAULT_POLICY } } });
   await db.connection.create({ data: { merchantId: MERCHANT, provider: "stripe", externalAccountId: "self" } });
+  await ensureDefaultTemplates(MERCHANT);
   await db.sequence.create({ data: { id: "seq_test", merchantId: MERCHANT, name: "Smart recovery", isDefault: true, appliesTo: ["SOFT", "UNKNOWN", "HARD", "FRAUD", "AUTH_REQUIRED"], endAction: "cancel", steps: DEFAULT_SEQUENCE_STEPS as unknown as object[] } });
 }
 
@@ -32,7 +34,7 @@ async function failed(opts: { code?: string; amount?: number; failedAt?: Date; e
       merchantId: MERCHANT, customerId: customer.id, provider: "stripe", externalInvoiceId: `in_${n}`, externalSubscriptionId: `sub_${n}`,
       amountMinor: opts.amount ?? 4900, currency: "USD", declineCode: code, declineCategory: classifyDecline(code).category,
       cardBrand: "visa", cardLast4: "4242", cardExpMonth: 8, cardExpYear: 2029, failedAt, sequenceId: "seq_test",
-      jobs: { create: plan.map((j) => ({ stepId: j.stepId, type: j.type, label: j.label, runAt: j.runAt, smart: !!j.smart })) },
+      jobs: { create: plan.map((j) => ({ stepId: j.stepId, type: j.type, label: j.label, runAt: j.runAt, smart: !!j.smart, templateKey: j.templateId ?? null })) },
     },
     include: { jobs: { orderBy: { runAt: "asc" } } },
   });

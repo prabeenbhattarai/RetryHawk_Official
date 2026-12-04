@@ -75,6 +75,8 @@ model Merchant {
   retryMode    String   @default("own") // "own" | "messaging_only"
   /// Owner review thresholds (ReviewPolicy in @retryhawk/core)
   reviewPolicy Json
+  /// Branding, sending domain, notifications and retry preferences (MerchantSettings in @retryhawk/recovery)
+  settings     Json     @default("{}")
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -86,6 +88,28 @@ model Merchant {
   webhookEvents  WebhookEvent[]
   reviews        Review[]
   auditLogs      AuditLog[]
+  templates      Template[]
+}
+
+model Template {
+  id         String   @id @default(cuid())
+  merchantId String
+  /// Stable key that sequence steps refer to, e.g. "tpl_update"
+  key        String
+  name       String
+  channel    String // email | sms | whatsapp
+  locale     String   @default("en")
+  tone       String   @default("friendly")
+  subject    String?
+  preheader  String?
+  body       String
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  merchant Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@unique([merchantId, key])
+  @@index([merchantId])
 }
 
 model User {
@@ -237,6 +261,8 @@ model ScheduledJob {
   runAt            DateTime
   status           JobStatus @default(scheduled)
   smart            Boolean   @default(false)
+  /// Template key named by the sequence step, if any
+  templateKey      String?
   deferrals        Int       @default(0)
   attempts         Int       @default(0)
   lastError        String?

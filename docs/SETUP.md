@@ -88,7 +88,7 @@ Emails print to the worker log until you add a `RESEND_API_KEY`.
 
 Open http://localhost:3000/dashboard and switch the top-bar toggle from **Demo** to **Live**. Overview, Failed payments, the payment timeline and actions, the Review queue, the webhook log and "Simulate failure" then use your database. The badge next to the toggle says **Dry run** or **Stripe test mode**.
 
-Sequences, templates, settings and reports still show demo data for now.
+Sequences, templates, settings (including review rules) and the audit log are also live. Edits there change what the worker does for new steps: templates are the actual reminder text, review rules decide what waits for you, and retry settings (quiet hours, payday timing, messaging-only mode) feed the decision engine. Reports, integrations and pre-dunning still show demo data.
 
 ## Tests
 
@@ -113,7 +113,7 @@ npm test                    # engine, planner and runner tests
 | Card-update links | Signed `/u/<token>` links that record the click and open the Stripe Billing Portal or the invoice page for 3D Secure |
 | Owner reviews | Held steps, approve or choose an alternative, safe fallback on timeout |
 | Dashboard on real data | Overview, payments, payment detail, review queue, webhook log (Live toggle) |
-| Sequences, templates, settings on real data | **Next** |
+| Sequences, templates, settings, audit log on real data | Live, validated on save, every change audited |
 | Twilio SMS and WhatsApp | **Next** |
 | Stripe Connect OAuth for other merchants | Later |
 

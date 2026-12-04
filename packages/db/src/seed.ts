@@ -1,5 +1,5 @@
 import "dotenv/config";
-import { CARD_UPDATE_SEQUENCE_STEPS, DEFAULT_POLICY, DEFAULT_SEQUENCE_STEPS, SCA_SEQUENCE_STEPS } from "@retryhawk/core";
+import { CARD_UPDATE_SEQUENCE_STEPS, DEFAULT_POLICY, DEFAULT_SEQUENCE_STEPS, DEFAULT_TEMPLATES, SCA_SEQUENCE_STEPS } from "@retryhawk/core";
 import { prisma } from "./index";
 
 // Creates one development merchant connected to whatever Stripe account
@@ -41,7 +41,26 @@ async function main() {
       create: { ...s, merchantId: MERCHANT_ID, steps: s.steps as unknown as object[] },
     });
   }
-  const counts = { merchants: await db.merchant.count(), connections: await db.connection.count(), sequences: await db.sequence.count() };
+  await db.template.createMany({
+    data: DEFAULT_TEMPLATES.map((t) => ({ merchantId: MERCHANT_ID, key: t.key, name: t.name, channel: t.channel, locale: t.locale, tone: t.tone, subject: t.subject ?? null, preheader: t.preheader ?? null, body: t.body })),
+    skipDuplicates: true,
+  });
+  const merchant = await db.merchant.findUniqueOrThrow({ where: { id: MERCHANT_ID } });
+  if (!merchant.settings || Object.keys(merchant.settings as object).length === 0) {
+    await db.merchant.update({
+      where: { id: MERCHANT_ID },
+      data: {
+        settings: {
+          branding: { brandName: "Northwind", primary: "#1d5b3a", accent: "#c6f16b", supportEmail: "billing@northwind.io", logoText: "Northwind" },
+          sendingDomain: { domain: "billing.northwind.io", status: "unverified", records: [] },
+          notifications: { slackChannel: "#revenue-alerts", weeklyReport: true, highValueThreshold: 30000, dailyDigest: false },
+          retry: { respectQuietHours: true, paydayAware: true },
+          onboarded: true,
+        },
+      },
+    });
+  }
+  const counts = { merchants: await db.merchant.count(), connections: await db.connection.count(), sequences: await db.sequence.count(), templates: await db.template.count() };
   console.log("Seeded", counts);
   await db.$disconnect();
 }

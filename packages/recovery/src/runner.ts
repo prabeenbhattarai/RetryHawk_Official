@@ -1,11 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { DEFAULT_POLICY, classifyDecline, decide, type Alternative, type Decision, type ReviewPolicy, type StepKind } from "@retryhawk/core";
+import { chooseTemplate, classifyDecline, decide, renderTemplate, type Alternative, type Decision, type StepKind } from "@retryhawk/core";
 import { prisma, type Prisma } from "@retryhawk/db";
 import { decisionContextFrom } from "./context";
 
 import { updateLinkFor } from "./links";
 import { renderMessage, renderShort, sendMessage, type Channel, type MessageKind } from "./messaging";
 import { applyEndAction, payInvoice } from "./stripe-actions";
+import { readPolicy, readSettings } from "./settings";
 
 // The recovery runner.
 //
@@ -236,10 +237,25 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
         await event({ type: "decision", title: "Message skipped", detail: `No ${channel === "email" ? "email address" : "phone number"} for this customer`, result: "warning" });
         return "skipped: no contact details";
       }
-      const msg = await db.message.create({ data: { failedPaymentId: p.id, jobId: job?.id, kind, channel, to, status: "queued" } });
-      const input = { kind, merchantName: p.merchant.name.replace(/ \(dev\)$/, ""), customerName: p.customer.name, amountMinor: p.amountMinor, currency: p.currency, planName: p.planName, cardLast4: p.cardLast4, link: updateLinkFor(p.id, msg.id) };
-      const rendered = renderMessage(input);
-      const res = await sendMessage(channel === "email" ? { channel, to, subject: rendered.subject, text: rendered.text, html: rendered.html, fromName: input.merchantName } : { channel, to, text: renderShort(input), fromName: input.merchantName });
+      const settings = readSettings(p.merchant);
+      const brandName = settings.branding.brandName || p.merchant.name.replace(/ \(dev\)$/, "");
+      const templates = await db.template.findMany({ where: { merchantId: p.merchantId, channel } });
+      const tpl = chooseTemplate(templates, { purpose: kind, channel, stepTemplateKey: job?.templateKey, locale: p.customer.locale });
+      const msg = await db.message.create({ data: { failedPaymentId: p.id, jobId: job?.id, kind, channel, to, status: "queued", templateId: tpl?.key ?? null } });
+      const vars = {
+        customerName: p.customer.name, amountMinor: p.amountMinor, currency: p.currency, planName: p.planName, cardLast4: p.cardLast4,
+        cardExp: p.cardExpMonth && p.cardExpYear ? `${String(p.cardExpMonth).padStart(2, "0")}/${String(p.cardExpYear).slice(-2)}` : null,
+        merchantName: brandName, updateLink: updateLinkFor(p.id, msg.id),
+        pauseDate: new Date(now.getTime() + 7 * DAY).toLocaleDateString("en-US", { month: "long", day: "numeric" }),
+      };
+      let out: { subject?: string; text: string; html?: string };
+      if (tpl) {
+        out = renderTemplate({ channel: tpl.channel as "email" | "sms" | "whatsapp", subject: tpl.subject ?? undefined, preheader: tpl.preheader ?? undefined, body: tpl.body }, vars, { primary: settings.branding.primary });
+      } else {
+        const legacy = { kind, merchantName: brandName, customerName: p.customer.name, amountMinor: p.amountMinor, currency: p.currency, planName: p.planName, cardLast4: p.cardLast4, link: vars.updateLink };
+        out = channel === "email" ? renderMessage(legacy) : { text: renderShort(legacy) };
+      }
+      const res = await sendMessage({ channel, to, subject: out.subject, text: out.text, html: out.html, fromName: brandName });
       await db.message.update({ where: { id: msg.id }, data: { status: res.ok ? "sent" : "failed", providerMessageId: res.providerMessageId, sentAt: res.ok ? now : null } });
       await finishJob("done");
       if (res.ok) await db.failedPayment.update({ where: { id: p.id }, data: { messagesSent: { increment: 1 } } });
@@ -259,7 +275,7 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
 
 export async function createReview(p: Loaded, d: Decision, job: Job | null, now: Date) {
   const db = prisma();
-  const policy = { ...DEFAULT_POLICY, ...((p.merchant.reviewPolicy as Partial<ReviewPolicy> | null) ?? {}) };
+  const policy = readPolicy(p.merchant);
   const review = await db.review.create({
     data: {
       merchantId: p.merchantId, failedPaymentId: p.id, jobId: job?.id, decision: json(d), riskScore: d.risk.score,

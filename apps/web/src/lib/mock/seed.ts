@@ -3,7 +3,7 @@ import type {
 } from "../types";
 import { buildPlan, executeJob, ingestEvents, markLost, markRecovered, type Rng } from "./sim-engine";
 import { classifyDecline } from "@retryhawk/core";
-import { DEFAULT_POLICY } from "@retryhawk/core";
+import { DEFAULT_POLICY, DEFAULT_TEMPLATES } from "@retryhawk/core";
 
 // Deterministic mock data so every reload of localhost looks the same.
 export function mulberry32(seed: number): Rng {
@@ -142,76 +142,27 @@ export function seedSequences(now: number): Sequence[] {
   ];
 }
 
+const TEMPLATE_STATS: Record<string, Template["stats"]> = {
+  tpl_failed_friendly: { sent: 1284, openRate: 0.68, clickRate: 0.31, recoveryRate: 0.22 },
+  tpl_second: { sent: 942, openRate: 0.61, clickRate: 0.24, recoveryRate: 0.17 },
+  tpl_update: { sent: 811, openRate: 0.66, clickRate: 0.35, recoveryRate: 0.28 },
+  tpl_final: { sent: 402, openRate: 0.72, clickRate: 0.29, recoveryRate: 0.19 },
+  tpl_sca: { sent: 233, openRate: 0.74, clickRate: 0.48, recoveryRate: 0.41 },
+  tpl_expiring: { sent: 516, openRate: 0.59, clickRate: 0.27, recoveryRate: 0.33 },
+  tpl_sms: { sent: 377, openRate: 0.97, clickRate: 0.22, recoveryRate: 0.14 },
+  tpl_whatsapp: { sent: 141, openRate: 0.93, clickRate: 0.38, recoveryRate: 0.24 },
+  tpl_failed_es: { sent: 88, openRate: 0.64, clickRate: 0.29, recoveryRate: 0.2 },
+  tpl_failed_de: { sent: 64, openRate: 0.66, clickRate: 0.26, recoveryRate: 0.18 },
+};
+
 export function seedTemplates(now: number): Template[] {
-  const t = (d: number) => iso(now - d * DAY);
-  return [
-    {
-      id: "tpl_failed_friendly", name: "Payment failed (friendly)", channel: "email", locale: "en", tone: "friendly", updatedAt: t(4),
-      subject: "Quick heads-up about your {{plan_name}} payment",
-      preheader: "Nothing is lost. It takes 30 seconds to fix.",
-      body: "Hi {{customer.first_name}},\n\nWe tried to charge {{amount}} for your {{plan_name}} subscription, but your bank declined it. These things happen, and often it's just a temporary hiccup.\n\nYou can update your card in about 30 seconds:\n\n[Update payment method]({{update_link}})\n\nWe'll automatically try again in a couple of days, so if you've already sorted it, there's nothing else to do.\n\nThanks for being with us,\n{{merchant.name}}",
-      stats: { sent: 1284, openRate: 0.68, clickRate: 0.31, recoveryRate: 0.22 },
-    },
-    {
-      id: "tpl_second", name: "Second reminder", channel: "email", locale: "en", tone: "neutral", updatedAt: t(9),
-      subject: "Your {{plan_name}} payment is still outstanding",
-      preheader: "Update your card to keep your account active.",
-      body: "Hi {{customer.first_name}},\n\nJust following up. Your payment of {{amount}} still hasn't gone through. To keep your {{merchant.name}} account running smoothly, please update your payment details:\n\n[Update payment method]({{update_link}})\n\nQuestions? Just reply to this email.\n\n{{merchant.name}}",
-      stats: { sent: 942, openRate: 0.61, clickRate: 0.24, recoveryRate: 0.17 },
-    },
-    {
-      id: "tpl_update", name: "Card needs updating", channel: "email", locale: "en", tone: "neutral", updatedAt: t(2),
-      subject: "Action needed: update your card for {{merchant.name}}",
-      preheader: "Your card ending {{card.last4}} can't be charged.",
-      body: "Hi {{customer.first_name}},\n\nThe card ending in {{card.last4}} can no longer be charged for your {{plan_name}} plan ({{amount}}).\n\n[Add a new card]({{update_link}})\n\nThe link opens a secure page hosted by our payment provider. We never see your card details.\n\n{{merchant.name}}",
-      stats: { sent: 811, openRate: 0.66, clickRate: 0.35, recoveryRate: 0.28 },
-    },
-    {
-      id: "tpl_final", name: "Final notice", channel: "email", locale: "en", tone: "urgent", updatedAt: t(14),
-      subject: "Last chance: your {{merchant.name}} access pauses in 7 days",
-      preheader: "Update your card to keep everything as it is.",
-      body: "Hi {{customer.first_name}},\n\nWe've been unable to collect {{amount}} for your {{plan_name}} subscription. Unless the payment goes through, your access will pause on {{pause_date}}.\n\n[Update payment method]({{update_link}})\n\nIf you meant to cancel, no action is needed.\n\n{{merchant.name}}",
-      stats: { sent: 402, openRate: 0.72, clickRate: 0.29, recoveryRate: 0.19 },
-    },
-    {
-      id: "tpl_sca", name: "Authenticate your payment (SCA)", channel: "email", locale: "en", tone: "neutral", updatedAt: t(20),
-      subject: "Your bank needs you to confirm a payment",
-      preheader: "One tap to approve {{amount}}.",
-      body: "Hi {{customer.first_name}},\n\nYour bank requires an extra security check before we can process {{amount}} for {{plan_name}}.\n\n[Confirm payment]({{update_link}})\n\nThis takes a few seconds and is handled securely by your bank.\n\n{{merchant.name}}",
-      stats: { sent: 233, openRate: 0.74, clickRate: 0.48, recoveryRate: 0.41 },
-    },
-    {
-      id: "tpl_expiring", name: "Card expiring soon (pre-dunning)", channel: "email", locale: "en", tone: "friendly", updatedAt: t(30),
-      subject: "Your card ending {{card.last4}} expires soon",
-      preheader: "Avoid any interruption to {{plan_name}}.",
-      body: "Hi {{customer.first_name}},\n\nThe card on file for your {{plan_name}} subscription expires at the end of {{card.exp}}. Add a new one now so there's no interruption:\n\n[Update card]({{update_link}})\n\n{{merchant.name}}",
-      stats: { sent: 516, openRate: 0.59, clickRate: 0.27, recoveryRate: 0.33 },
-    },
-    {
-      id: "tpl_sms", name: "SMS reminder", channel: "sms", locale: "en", tone: "neutral", updatedAt: t(5),
-      body: "{{merchant.name}}: your payment of {{amount}} didn't go through. Update your card securely: {{short_link}} Reply STOP to opt out.",
-      stats: { sent: 377, openRate: 0.97, clickRate: 0.22, recoveryRate: 0.14 },
-    },
-    {
-      id: "tpl_whatsapp", name: "WhatsApp reminder", channel: "whatsapp", locale: "en", tone: "friendly", updatedAt: t(11),
-      body: "Hi {{customer.first_name}} 👋 Your {{merchant.name}} payment of {{amount}} couldn't be processed. You can update your card here: {{short_link}}",
-      stats: { sent: 141, openRate: 0.93, clickRate: 0.38, recoveryRate: 0.24 },
-    },
-    {
-      id: "tpl_failed_es", name: "Pago fallido (amigable)", channel: "email", locale: "es", tone: "friendly", updatedAt: t(18),
-      subject: "Un aviso rápido sobre tu pago de {{plan_name}}",
-      preheader: "Solo toma 30 segundos solucionarlo.",
-      body: "Hola {{customer.first_name}},\n\nIntentamos cobrar {{amount}} por tu suscripción {{plan_name}}, pero tu banco lo rechazó.\n\n[Actualizar método de pago]({{update_link}})\n\nVolveremos a intentarlo automáticamente en unos días.\n\n{{merchant.name}}",
-      stats: { sent: 88, openRate: 0.64, clickRate: 0.29, recoveryRate: 0.2 },
-    },
-    {
-      id: "tpl_failed_de", name: "Zahlung fehlgeschlagen", channel: "email", locale: "de", tone: "neutral", updatedAt: t(18),
-      subject: "Kurzer Hinweis zu deiner {{plan_name}}-Zahlung",
-      preheader: "In 30 Sekunden erledigt.",
-      body: "Hallo {{customer.first_name}},\n\nwir konnten {{amount}} für dein {{plan_name}}-Abo nicht einziehen.\n\n[Zahlungsmethode aktualisieren]({{update_link}})\n\nWir versuchen es in ein paar Tagen automatisch erneut.\n\n{{merchant.name}}",
-      stats: { sent: 64, openRate: 0.66, clickRate: 0.26, recoveryRate: 0.18 },
-    },
-  ];
+  const ages = [4, 9, 2, 14, 20, 30, 5, 11, 18, 18];
+  return DEFAULT_TEMPLATES.map((t, i) => ({
+    ...t,
+    id: t.key,
+    updatedAt: iso(now - (ages[i] ?? 7) * DAY),
+    stats: TEMPLATE_STATS[t.key] ?? { sent: 0, openRate: 0, clickRate: 0, recoveryRate: 0 },
+  }));
 }
 
 export function pickSequence(seqs: Sequence[], category: string, amountUsd: number): Sequence {
