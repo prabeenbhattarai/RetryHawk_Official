@@ -3,7 +3,8 @@ import Stripe from "stripe";
 // Runtime configuration shared by the web app, the cron route and the worker.
 
 export function appUrl() {
-  if (process.env.RETRYHAWK_APP_URL) return process.env.RETRYHAWK_APP_URL.replace(/\/$/, "");
+  const url = process.env.RETRYHAWK_APP_URL?.trim();
+  if (url) return url.replace(/\/$/, "");
   if (process.env.VERCEL_PROJECT_PRODUCTION_URL) return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
   return "http://localhost:3000";
 }

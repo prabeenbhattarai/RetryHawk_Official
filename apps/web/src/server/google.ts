@@ -8,8 +8,11 @@ import { appUrl } from "@retryhawk/recovery";
 
 export const GOOGLE_COOKIE = "rh_google";
 
+const clientId = () => process.env.GOOGLE_CLIENT_ID?.trim() ?? "";
+const clientSecret = () => process.env.GOOGLE_CLIENT_SECRET?.trim() ?? "";
+
 export function googleConfigured() {
-  return !!(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET);
+  return !!(clientId() && clientSecret());
 }
 
 export const googleRedirectUri = () => `${appUrl()}/api/auth/google/callback`;
@@ -20,7 +23,7 @@ export function startGoogle() {
   const verifier = randomBytes(32).toString("base64url");
   const challenge = createHash("sha256").update(verifier).digest("base64url");
   const q = new URLSearchParams({
-    client_id: process.env.GOOGLE_CLIENT_ID!,
+    client_id: clientId(),
     redirect_uri: googleRedirectUri(),
     response_type: "code",
     scope: "openid email profile",
@@ -56,13 +59,13 @@ export async function finishGoogle(code: string, verifier: string, nonce: string
   const res = await fetch("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "content-type": "application/x-www-form-urlencoded" },
-    body: new URLSearchParams({ code, client_id: process.env.GOOGLE_CLIENT_ID!, client_secret: process.env.GOOGLE_CLIENT_SECRET!, redirect_uri: googleRedirectUri(), grant_type: "authorization_code", code_verifier: verifier }),
+    body: new URLSearchParams({ code, client_id: clientId(), client_secret: clientSecret(), redirect_uri: googleRedirectUri(), grant_type: "authorization_code", code_verifier: verifier }),
   });
   const body = (await res.json()) as { id_token?: string; error_description?: string; error?: string };
   if (!res.ok || !body.id_token) throw new Error(body.error_description ?? body.error ?? "Google sign-in failed");
   const claims = JSON.parse(Buffer.from(body.id_token.split(".")[1], "base64url").toString("utf8")) as IdClaims;
   if (!["accounts.google.com", "https://accounts.google.com"].includes(claims.iss)) throw new Error("Unexpected token issuer");
-  if (claims.aud !== process.env.GOOGLE_CLIENT_ID) throw new Error("Token was not issued for RetryHawk");
+  if (claims.aud !== clientId()) throw new Error("Token was not issued for RetryHawk");
   if (claims.exp * 1000 < Date.now()) throw new Error("Google sign-in expired, please try again");
   if (claims.nonce !== nonce) throw new Error("Sign-in check failed, please try again");
   return { sub: claims.sub, email: claims.email, emailVerified: claims.email_verified === true, name: claims.name, hd: claims.hd };

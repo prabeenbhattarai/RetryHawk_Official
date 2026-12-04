@@ -17,15 +17,21 @@ export async function GET(req: Request) {
   const code = url.searchParams.get("code");
   if (!code) return fail("Google didn't return a sign-in code.");
 
+  // Each step reports where it failed, so production errors can be told apart without the logs.
+  let step = "token";
   try {
     const profile = await finishGoogle(code, saved.verifier, saved.nonce);
+    step = "account";
     const r = await loginWithGoogle(profile, { name: saved.company, website: saved.website });
+    step = "session";
     const s = await createSession(r.userId, req.headers.get("user-agent"));
     await setSessionCookies(s.token, s.maxAgeSeconds);
     return Response.redirect(new URL(saved.next || "/dashboard", req.url), 303);
   } catch (e) {
     if (e instanceof AuthError) return fail(e.message, e.reason);
-    console.error("[google sign-in]", e);
-    return fail("Google sign-in failed. Please try again.");
+    console.error(`[google sign-in] failed at ${step}:`, e);
+    const detail = step === "token" && e instanceof Error ? ` (${e.message.slice(0, 120)})` : "";
+    const where = step === "token" ? "Google didn't accept the sign-in" : "We couldn't save your account (database)";
+    return fail(`${where}${detail}. Please try again. Ref: ${step}`);
   }
 }
