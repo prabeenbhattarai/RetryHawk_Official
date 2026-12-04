@@ -2,7 +2,7 @@
 
 import { AlertTriangle, Ban, CalendarClock, CheckCircle2, CircleDashed, CreditCard, KeyRound, Mail, PauseCircle, RefreshCw, SkipForward, StopCircle, XCircle } from "lucide-react";
 import { useState, type ReactNode } from "react";
-import type { ActionKind, Decision } from "@retryhawk/core";
+import type { ActionKind, AgentMessage, AgentName, Decision } from "@retryhawk/core";
 import { cn } from "@/lib/cn";
 import { Badge, Button, Textarea } from "@/components/ui";
 
@@ -148,6 +148,73 @@ export function ReviewActions({
           </Button>
         )}
       </div>
+    </div>
+  );
+}
+
+/* ------------------------------ Agent council ------------------------------ */
+
+
+const AGENTS: Record<AgentName, { initials: string; color: string; role: string }> = {
+  Chair: { initials: "Ch", color: "#13150f", role: "Makes the final call" },
+  Ledger: { initials: "Le", color: "#2f7a51", role: "Is there money to collect?" },
+  Guardian: { initials: "Gu", color: "#e2553f", role: "Safety and the rules" },
+  Analyst: { initials: "An", color: "#5560d8", role: "Reads the decline" },
+  Messenger: { initials: "Me", color: "#2f8fc7", role: "Channels and consent" },
+  Timekeeper: { initials: "Ti", color: "#d9931f", role: "Paydays and quiet hours" },
+  "Risk officer": { initials: "Ri", color: "#9b4bb8", role: "Risk and owner approval" },
+};
+
+const KIND_LABEL: Record<AgentMessage["kind"], { label: string; tone: string } | null> = {
+  finding: null,
+  proposal: { label: "Proposes", tone: "bg-mint text-forest" },
+  veto: { label: "Veto", tone: "bg-ember-soft text-[#9b2c1b]" },
+  handoff: { label: "Hands off", tone: "bg-iris-soft text-[#323ba3]" },
+  request: { label: "Asks you", tone: "bg-amber-soft text-[#8a5a0c]" },
+  decision: { label: "Decision", tone: "bg-ink text-paper" },
+};
+
+export function AgentAvatar({ name, size = 28 }: { name: AgentName; size?: number }) {
+  const a = AGENTS[name];
+  return (
+    <span title={`${name}: ${a.role}`} className="inline-grid shrink-0 place-items-center rounded-full font-bold text-white" style={{ width: size, height: size, background: a.color, fontSize: size * 0.36 }}>
+      {a.initials}
+    </span>
+  );
+}
+
+/** The council's discussion as a conversation. */
+export function AgentDiscussion({ transcript, compact }: { transcript?: AgentMessage[]; compact?: boolean }) {
+  if (!transcript?.length) return <p className="text-xs text-muted">No discussion recorded for this decision.</p>;
+  const speakers = [...new Set(transcript.map((m) => m.from))];
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap gap-1.5">
+        {speakers.map((s) => (
+          <span key={s} className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface py-0.5 pr-2.5 pl-0.5 text-[11px] font-medium">
+            <AgentAvatar name={s} size={18} /> {s}
+          </span>
+        ))}
+      </div>
+      <ol className={cn("space-y-2.5", compact && "space-y-2")}>
+        {transcript.map((m, i) => {
+          const k = KIND_LABEL[m.kind];
+          const isDecision = m.kind === "decision";
+          return (
+            <li key={i} className="flex gap-2.5">
+              <AgentAvatar name={m.from} size={compact ? 22 : 26} />
+              <div className={cn("min-w-0 flex-1 rounded-2xl rounded-tl-sm border px-3 py-2", isDecision ? "border-ink bg-ink text-paper" : "border-line bg-surface")}>
+                <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]">
+                  <span className="font-semibold">{m.from}</span>
+                  {m.to !== "all" && <span className={isDecision ? "opacity-60" : "text-faint"}>to {m.to === "owner" ? "you" : m.to}</span>}
+                  {k && !isDecision && <span className={cn("rounded-full px-1.5 py-px text-[10px] font-semibold", k.tone)}>{k.label}</span>}
+                </div>
+                <p className={cn("mt-0.5 leading-snug", compact ? "text-xs" : "text-[13px]", isDecision ? "" : "text-ink-2")}>{m.text}</p>
+              </div>
+            </li>
+          );
+        })}
+      </ol>
     </div>
   );
 }

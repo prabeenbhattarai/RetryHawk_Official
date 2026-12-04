@@ -15,7 +15,7 @@ import { CATEGORY_META } from "@retryhawk/core";
 import { COUNTRY, FLAGS, ago, dateTime, money, usd } from "@/lib/format";
 import type { FailedPayment, ReviewItem } from "@/lib/types";
 import type { Decision } from "@retryhawk/core";
-import { ActionPill, ChecksList, LevelBadge, ReviewActions, RiskFactors, RiskMeter } from "@/components/app/decision-view";
+import { ActionPill, AgentDiscussion, ChecksList, LevelBadge, ReviewActions, RiskFactors, RiskMeter } from "@/components/app/decision-view";
 
 type Detail = FailedPayment & { sequence: { id: string; name: string; endAction: string } | null; decline: DeclineInfo; usd: number; pendingReview: ReviewItem | null };
 
@@ -230,6 +230,12 @@ export default function PaymentDetail() {
               />
               <div className="space-y-3 px-5 pb-5">
                 <ActionPill action={p.pendingReview.decision.action} />
+                {p.pendingReview.decision.transcript && (
+                  <details className="group rounded-xl border border-line bg-paper/60 px-3 py-2">
+                    <summary className="cursor-pointer text-xs font-medium text-muted group-open:mb-2">How the agents decided</summary>
+                    <AgentDiscussion transcript={p.pendingReview.decision.transcript} compact />
+                  </details>
+                )}
                 <ul className="space-y-1.5 text-[13px] text-ink-2">
                   {p.pendingReview.decision.approvalReasons.map((r) => (
                     <li key={r} className="flex gap-2">
@@ -258,10 +264,11 @@ export default function PaymentDetail() {
                 <p className="text-[13px] text-ink-2">{preview.data.decision.summary}</p>
                 {preview.data.decision.requiresApproval && <p className="text-xs text-muted">{preview.data.decision.approvalReasons[0]}</p>}
                 <button type="button" onClick={() => setShowChecks((s) => !s)} className="cursor-pointer text-xs font-medium text-muted hover:text-ink">
-                  {showChecks ? "Hide" : "Show"} the {preview.data.decision.checks.length} checks and risk factors
+                  {showChecks ? "Hide" : "Show"} how the agents decided ({preview.data.decision.transcript?.length ?? 0} messages, {preview.data.decision.checks.length} checks)
                 </button>
                 {showChecks && (
-                  <div className="space-y-3">
+                  <div className="space-y-4">
+                    <AgentDiscussion transcript={preview.data.decision.transcript} compact />
                     <ChecksList checks={preview.data.decision.checks} compact />
                     <RiskFactors decision={preview.data.decision} />
                   </div>

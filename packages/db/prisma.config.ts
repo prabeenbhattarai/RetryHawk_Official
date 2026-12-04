@@ -6,7 +6,8 @@ import { defineConfig } from "prisma/config";
 export default defineConfig({
   schema: "prisma/schema.prisma",
   migrations: { path: "prisma/migrations" },
-  // `prisma generate` doesn't connect, so CI and Vercel builds can run it
-  // without a database. Migrations and the app always need the real URL.
-  datasource: { url: process.env.DATABASE_URL ?? "postgresql://placeholder@localhost:5432/placeholder" },
+  // Migrations use DIRECT_URL when set: hosted Postgres like Neon gives a
+  // pooled URL for the app (DATABASE_URL) and a direct one for schema changes.
+  // `prisma generate` doesn't connect, so CI and Vercel builds work without either.
+  datasource: { url: process.env.DIRECT_URL ?? process.env.DATABASE_URL ?? "postgresql://placeholder@localhost:5432/placeholder" },
 });

@@ -4,7 +4,7 @@ import { ArrowRight, Clock, Settings2, ShieldCheck, Sparkles } from "lucide-reac
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader } from "@/components/app/shell";
-import { ActionPill, ChecksList, LevelBadge, ReviewActions, RiskFactors, RiskMeter } from "@/components/app/decision-view";
+import { ActionPill, AgentDiscussion, ChecksList, LevelBadge, ReviewActions, RiskFactors, RiskMeter } from "@/components/app/decision-view";
 import { Avatar, Badge, Card, CardHeader, EmptyState, Segmented, Skeleton, cn } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 import { api, notifyChange, useApi } from "@/lib/client";
@@ -205,6 +205,15 @@ function ReviewDetail({ r, busy, onApprove, onReject }: { r: ReviewItem; busy: "
           )}
         </div>
       </Card>
+
+      {d.transcript && d.transcript.length > 0 && (
+        <Card>
+          <CardHeader title="How the agents decided" subtitle={`${new Set(d.transcript.map((m) => m.from)).size} agents, ${d.transcript.length} messages${d.decidedBy ? ` · winning proposal from ${d.decidedBy}` : ""}`} />
+          <div className="px-5 pb-5">
+            <AgentDiscussion transcript={d.transcript} />
+          </div>
+        </Card>
+      )}
 
       <div className="grid gap-4 md:grid-cols-2">
         <Card>

@@ -119,9 +119,18 @@ npm test                    # engine, planner and runner tests
 
 ## Deploying (Vercel + Neon)
 
-1. Create a Postgres database on https://neon.tech (free tier is fine) and copy its connection string.
-2. In Vercel, import the GitHub repo and set **Root Directory** to `apps/web`.
-3. Add environment variables: `DATABASE_URL`, `STRIPE_SECRET_KEY` (test), `STRIPE_WEBHOOK_SECRET`, `RETRYHAWK_LINK_SECRET`, `CRON_SECRET`, and optionally `RESEND_API_KEY`.
-4. Run migrations against Neon once: `DATABASE_URL="<neon url>" npm run db:deploy`, then `DATABASE_URL="<neon url>" npm run db:seed`.
-5. In Stripe (test mode) → Developers → Webhooks, add `https://<your-app>.vercel.app/api/webhooks/stripe` and use that endpoint's signing secret for `STRIPE_WEBHOOK_SECRET`.
-6. Steps are run by Vercel Cron calling `/api/cron/run-due` (see `apps/web/vercel.json`, every 5 minutes). The Hobby plan only allows daily crons, so on Hobby either upgrade or run `npm run worker` on a small always-on host (Fly.io, Render, Railway) pointing at the same database.
+**Database: Neon Postgres.** Neon is serverless Postgres and the database Vercel itself offers in its Marketplace (Vercel's own "Postgres" product moved to Neon). It has a free tier, scales to zero when idle, and gives you a pooled connection string that suits serverless functions. RetryHawk needs nothing beyond plain Postgres, so you can switch later without code changes.
+
+1. In Vercel, open **Storage → Create → Neon** (or sign up at neon.tech). Pick the region closest to your customers and your Vercel functions, for example **AWS Sydney (ap-southeast-2)** with Vercel region **syd1**. Keeping both in one region matters more for speed than the plan you choose.
+2. Neon gives two connection strings. Use the **pooled** one as `DATABASE_URL` (the app) and the **direct** one as `DIRECT_URL` (migrations).
+3. In Vercel, import the GitHub repo and set **Root Directory** to `apps/web`. Under Settings → Functions, set the region to match the database.
+4. Add environment variables: `DATABASE_URL`, `DIRECT_URL`, `STRIPE_SECRET_KEY` (test), `STRIPE_WEBHOOK_SECRET`, `RETRYHAWK_LINK_SECRET`, `CRON_SECRET`, `RETRYHAWK_APP_URL`, and optionally `RESEND_API_KEY`.
+5. Create the tables once from your machine:
+   ```bash
+   DIRECT_URL="<neon direct url>" npm run db:deploy
+   DATABASE_URL="<neon direct url>" npm run db:seed
+   ```
+6. In Stripe (test mode) → Developers → Webhooks, add `https://<your-app>.vercel.app/api/webhooks/stripe` and use that endpoint's signing secret for `STRIPE_WEBHOOK_SECRET`.
+7. Steps are run by Vercel Cron calling `/api/cron/run-due` (see `apps/web/vercel.json`, every 5 minutes). The Hobby plan only allows daily crons, so on Hobby either upgrade or run `npm run worker` on a small always-on host (Railway, Render or Fly.io) pointed at the same database.
+
+**Alternatives if you'd rather not use Neon:** Supabase (Postgres plus auth and storage, free tier), Prisma Postgres (made by the Prisma team, serverless), or Railway (cheap Postgres and a good home for the worker). All work with the same `DATABASE_URL`.

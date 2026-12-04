@@ -44,10 +44,12 @@ Order of checks:
 5. **Best time**: payday patterns per country, the customer's quiet hours, issuer waiting periods.
 6. **Risk score and approval**: high value invoices, cancelling valuable or long-standing customers, provider retries also enabled, changed amounts, customers who asked to cancel, unknown decline codes (low confidence) or any score at or above the configured risk level go to the **Review queue**.
 
+Under the hood `decide()` is a council of specialist agents (Ledger, Guardian, Analyst, Messenger, Timekeeper, Risk officer and a Chair) that write findings, proposals and vetoes to a shared board in a fixed order of authority. The full discussion is stored with every decision and shown in the dashboard. The agents are rule-based, so decisions are deterministic, instant, free and covered by tests.
+
 Reviews never run until the owner approves or picks an alternative. If nobody answers before the timeout, the safest alternative is applied. A timeout never charges or cancels. Review rules are editable in Settings → Review rules.
 
 ```bash
-npm --prefix apps/web test     # 58 decision engine tests
+npm test                       # 91 core tests + 16 runner tests
 ```
 
 ## Layout

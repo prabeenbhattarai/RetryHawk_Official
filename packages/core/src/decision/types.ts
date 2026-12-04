@@ -81,16 +81,32 @@ export type ActionKind =
   | "end_sequence" // apply the merchant's end action
   | "stop"; // nothing to do, invoice already resolved
 
+/** The specialist agents that decide together (see decide.ts). */
+export type AgentName = "Ledger" | "Guardian" | "Analyst" | "Messenger" | "Timekeeper" | "Risk officer" | "Chair";
+
+/** One message on the council's shared board. */
+export interface AgentMessage {
+  from: AgentName;
+  to: AgentName | "all" | "owner";
+  /** finding: an observation. proposal: a suggested action. veto: blocks another agent's proposal.
+   *  handoff: asks another agent to take over. request: asks the owner. decision: the Chair's final call. */
+  kind: "finding" | "proposal" | "veto" | "handoff" | "request" | "decision";
+  text: string;
+}
+
 export interface Check {
   id: string;
   label: string;
   status: "pass" | "warn" | "fail" | "skip";
   detail: string;
+  /** Which agent ran this check */
+  agent?: AgentName;
 }
 
 export interface RiskFactor {
   label: string;
   points: number;
+  agent?: AgentName;
 }
 
 export interface Alternative {
@@ -121,4 +137,8 @@ export interface Decision {
   alternatives: Alternative[];
   /** Button text for the owner, e.g. "Approve retry of $399". */
   approveLabel: string;
+  /** The agent whose proposal won */
+  decidedBy?: AgentName;
+  /** The council's discussion, in order */
+  transcript?: AgentMessage[];
 }

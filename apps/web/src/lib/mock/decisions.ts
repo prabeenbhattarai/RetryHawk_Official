@@ -316,7 +316,7 @@ export function seedReviews() {
     const r: ReviewItem = {
       id: uid("rv"), paymentId: p.id, createdAt: new Date(new Date(p.failedAt).getTime() + 2 * HOUR).toISOString(),
       expiresAt: new Date(new Date(p.failedAt).getTime() + 50 * HOUR).toISOString(), status: i === 2 ? "rejected" : "approved",
-      decision: { ...d, requiresApproval: true, action: "retry", approveLabel: `Approve retry of $${usd(p)}`, approvalReasons: [`This retry would charge $${usd(p)}, above your review threshold.`], summary: `Retry the charge of $${usd(p)} now.` },
+      decision: { ...d, transcript: undefined, requiresApproval: true, action: "retry", approveLabel: `Approve retry of $${usd(p)}`, approvalReasons: [`This retry would charge $${usd(p)}, above your review threshold.`], summary: `Retry the charge of $${usd(p)} now.` },
       customer: { name: p.customer.name, email: p.customer.email, company: p.customer.company, country: p.customer.country },
       plan: p.plan, amount: p.amount, currency: p.currency, amountUsd: usd(p), declineCode: p.declineCode,
       decidedAt: new Date(new Date(p.failedAt).getTime() + 5 * HOUR).toISOString(), decidedBy: i === 1 ? "Maya Chen" : "Alex Rivera",
