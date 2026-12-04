@@ -48,11 +48,11 @@ export async function applyEndAction(accountId: string, action: "cancel" | "paus
  * Where the customer lands from a reminder: the invoice's hosted page for
  * 3D Secure, otherwise the Billing Portal to change their card.
  */
-export async function customerDestination(accountId: string, opts: { invoiceId: string; customerId: string; needsAuth: boolean; returnUrl: string }): Promise<string | null> {
+export async function customerDestination(accountId: string, opts: { invoiceId?: string; customerId: string; needsAuth: boolean; returnUrl: string }): Promise<string | null> {
   if (isDryRun()) return null;
   const s = stripe()!;
   const req = stripeAccountOpts(accountId);
-  if (opts.needsAuth) {
+  if (opts.needsAuth && opts.invoiceId) {
     const inv = await s.invoices.retrieve(opts.invoiceId, {}, req);
     if (inv.hosted_invoice_url) return inv.hosted_invoice_url;
   }

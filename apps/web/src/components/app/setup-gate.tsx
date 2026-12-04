@@ -1,11 +1,13 @@
 "use client";
 
-import { ArrowRight, Check, Lock, Plug } from "lucide-react";
+import { ArrowRight, Check, Loader2, Lock, Plug } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ErrorNote } from "@/components/app/email-notice";
 import { Badge, Button, Card, ProviderMark, cn } from "@/components/ui";
 import { useApi } from "@/lib/client";
+import { openStripeConnect } from "@/lib/stripe-connect";
 
 type ConnectStatus = { configured: boolean };
 
@@ -25,7 +27,27 @@ const STEPS = [
 /** Shown in place of every dashboard page until the company has a billing connection. */
 export function SetupGate({ canConnect, userName, merchant }: { canConnect: boolean; userName: string; merchant: string }) {
   const { data } = useApi<ConnectStatus>("/api/stripe/connect/status");
+  const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [waiting, setWaiting] = useState(false);
+
+  function connect() {
+    setError(null);
+    setWaiting(true);
+    openStripeConnect({
+      onResult: (r) => {
+        if (r.ok) window.location.href = `/dashboard?stripe=connected&imported=${r.imported}`;
+        else {
+          setWaiting(false);
+          setError(r.error);
+        }
+      },
+      onClosed: () => {
+        setWaiting(false);
+        router.refresh();
+      },
+    });
+  }
 
   // Back from Stripe with an error: /dashboard?stripe_error=...
   useEffect(() => {
@@ -66,11 +88,20 @@ export function SetupGate({ canConnect, userName, merchant }: { canConnect: bool
               <p className="rounded-lg bg-amber-soft px-3 py-2 text-xs text-[#8a5a0c]">Only an owner or admin can connect billing. Ask the person who registered {merchant} to connect Stripe.</p>
             ) : (
               <>
-                <a href={ready ? "/api/stripe/connect/start" : undefined} aria-disabled={!ready}>
-                  <Button size="lg" className="w-full" disabled={!ready} type="button">
-                    Connect Stripe <ArrowRight className="size-4" />
-                  </Button>
-                </a>
+                <Button size="lg" className="w-full" disabled={!ready || waiting} type="button" onClick={connect}>
+                  {waiting ? (
+                    <>
+                      <Loader2 className="size-4 animate-spin" /> Finish in the Stripe window
+                    </>
+                  ) : (
+                    <>
+                      Connect Stripe <ArrowRight className="size-4" />
+                    </>
+                  )}
+                </Button>
+                <p className="mt-2 text-[11px] text-faint">
+                  {waiting ? "Log in to Stripe, choose the account to connect, then approve. This page updates on its own." : "A Stripe window opens. Log in, pick your account, approve. No keys or code needed."}
+                </p>
                 {data && !ready && (
                   <p className="mt-2 text-[11px] text-faint">Stripe Connect isn&apos;t configured on this server yet (STRIPE_CONNECT_CLIENT_ID and STRIPE_SECRET_KEY).</p>
                 )}

@@ -6,6 +6,7 @@ import { PageHeader } from "@/components/app/shell";
 import { Badge, Button, Card, Field, Input, Modal, ProviderMark, Segmented, Skeleton, cn } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 import { api, useApi } from "@/lib/client";
+import { openStripeConnect } from "@/lib/stripe-connect";
 import { ago } from "@/lib/format";
 import type { Integration } from "@/lib/types";
 
@@ -22,7 +23,7 @@ const CATS: { value: "all" | Integration["category"]; label: string }[] = [
 const OAUTH = new Set(["stripe", "paypal", "slack", "hubspot", "salesforce", "intercom", "zendesk", "teams", "discord", "attio", "zapier", "make"]);
 
 export default function IntegrationsPage() {
-  const { data, setData } = useApi<Integration[]>("/api/integrations");
+  const { data, setData, reload } = useApi<Integration[]>("/api/integrations");
   const toast = useToast();
   const [cat, setCat] = useState<(typeof CATS)[number]["value"]>("all");
   const [target, setTarget] = useState<Integration | null>(null);
@@ -34,6 +35,23 @@ export default function IntegrationsPage() {
   const connected = (data ?? []).filter((i) => i.status === "connected");
 
   async function toggle(i: Integration, connect: boolean) {
+    if (i.id === "stripe" && connect) {
+      setBusy(true);
+      openStripeConnect({
+        onResult: (r) => {
+          setBusy(false);
+          setTarget(null);
+          reload();
+          if (r.ok) toast({ kind: "success", title: "Stripe connected", body: `${r.imported} failed invoice${r.imported === 1 ? "" : "s"} imported from the last 90 days.` });
+          else toast({ kind: "info", title: r.error });
+        },
+        onClosed: () => {
+          setBusy(false);
+          reload();
+        },
+      });
+      return;
+    }
     setBusy(true);
     try {
       const r = await api<Integration>(`/api/integrations/${i.id}`, { json: { connect } });

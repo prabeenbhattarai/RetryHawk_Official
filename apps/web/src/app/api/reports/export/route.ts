@@ -1,6 +1,9 @@
 import { db, toUsd } from "@/lib/mock/store";
+import { isLive } from "@/server/live";
+import { liveExportCsv } from "@/server/live-more";
 
 export async function GET() {
+  if (await isLive()) return csvResponse(await liveExportCsv());
   const rows = [
     ["payment_id", "invoice_id", "customer", "email", "country", "plan", "amount", "currency", "amount_usd", "decline_code", "category", "status", "failed_at", "recovered_at", "recovered_by"],
     ...db().payments.map((p) => [
@@ -8,7 +11,10 @@ export async function GET() {
       (toUsd(p.amount, p.currency) / 100).toFixed(2), p.declineCode, p.category, p.status, p.failedAt, p.recoveredAt ?? "", p.recoveredBy ?? "",
     ]),
   ];
-  const csv = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+  return csvResponse(rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n"));
+}
+
+function csvResponse(csv: string) {
   return new Response(csv, {
     headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="retryhawk-failed-payments-${new Date().toISOString().slice(0, 10)}.csv"` },
   });

@@ -22,9 +22,9 @@ async function merchantId() {
 }
 
 const DAY = 86_400_000;
-const usdCents = (minor: number, currency: string) => Math.round(approxUsd(minor, currency) * 100);
+export const usdCents = (minor: number, currency: string) => Math.round(approxUsd(minor, currency) * 100);
 
-const paymentInclude = {
+export const paymentInclude = {
   customer: true,
   sequence: true,
   jobs: { orderBy: { runAt: "asc" } },
@@ -59,7 +59,7 @@ function toEvent(e: Row["events"][number]): TimelineEvent {
   return { id: e.id, at: e.at.toISOString(), type: e.type as TimelineEvent["type"], title: e.title, detail: e.detail ?? undefined, result: (e.result as TimelineEvent["result"]) ?? "info", actor: e.actor ?? undefined };
 }
 
-function toPayment(r: Row): FailedPayment {
+export function toPayment(r: Row): FailedPayment {
   return {
     id: r.id,
     invoiceId: r.externalInvoiceId,

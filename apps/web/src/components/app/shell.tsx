@@ -72,6 +72,15 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
   }, [overview, reviews]);
   useOnChange(reload);
 
+  // Back from Stripe Connect: /dashboard?stripe=connected&imported=N
+  const [connectedNote, setConnectedNote] = useState<number | null>(null);
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("stripe") !== "connected") return;
+    setConnectedNote(Number(q.get("imported")) || 0);
+    window.history.replaceState(null, "", window.location.pathname);
+  }, []);
+
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
@@ -209,7 +218,21 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
             </Button>
           )}
         </header>
-        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">{children}</main>
+        <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {connectedNote !== null && (
+            <div className="mb-5 flex animate-fade-up items-center gap-3 rounded-2xl border border-forest/20 bg-mint px-4 py-3 text-[13px] text-forest">
+              <span className="grid size-7 shrink-0 place-items-center rounded-full bg-forest text-revive">✓</span>
+              <span className="flex-1">
+                <b>Stripe connected.</b>{" "}
+                {connectedNote ? `We imported ${connectedNote} failed invoice${connectedNote === 1 ? "" : "s"} from the last 90 days and planned their recovery.` : "No failed invoices in the last 90 days. New failures will show up here as they happen."}
+              </span>
+              <button type="button" className="cursor-pointer text-[12px] underline" onClick={() => setConnectedNote(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {children}
+        </main>
       </div>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} nav={NAV.flatMap((g) => g.items)} />

@@ -11,6 +11,7 @@ import { ThemeToggle } from "@/components/theme";
 import { STEP_COLOR, STEP_ICON } from "@/components/app/timeline";
 import { Badge, Button, Card, Field, Input, ProviderMark, cn } from "@/components/ui";
 import { api, useApi } from "@/lib/client";
+import { openStripeConnect } from "@/lib/stripe-connect";
 import { usd } from "@/lib/format";
 import type { Sequence, Settings } from "@/lib/types";
 
@@ -89,7 +90,18 @@ export default function Onboarding() {
   async function connect() {
     setConnectError(null);
     if (realStripe) {
-      window.location.href = "/api/stripe/connect/start";
+      setConnecting(true);
+      openStripeConnect({
+        onResult: (r) => {
+          setConnecting(false);
+          if (!r.ok) setConnectError(r.error);
+          reloadStripe();
+        },
+        onClosed: () => {
+          setConnecting(false);
+          reloadStripe();
+        },
+      });
       return;
     }
     setConnecting(true);
@@ -204,7 +216,7 @@ export default function Onboarding() {
                   </div>
                 ) : connecting ? (
                   <div className="flex items-center gap-3 text-[13px] text-muted">
-                    <Loader2 className="size-4 animate-spin" /> Redirecting to {provider === "stripe" ? "connect.stripe.com" : provider} to authorize (simulated)
+                    <Loader2 className="size-4 animate-spin" /> Redirecting to {provider === "stripe" ? "connect.stripe.com" : provider} to authorize{realStripe ? "" : " (simulated)"}
                   </div>
                 ) : (
                   <div className="flex items-center justify-between gap-4">

@@ -33,7 +33,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
       invoiceId: p.externalInvoiceId,
       customerId: customer,
       needsAuth: p.declineCategory === "AUTH_REQUIRED",
-      returnUrl: `${appUrl()}/u/${token}/done`,
+      returnUrl: `${appUrl()}/u/done`,
     });
     if (url) return Response.redirect(url, 303);
   } catch (e) {
