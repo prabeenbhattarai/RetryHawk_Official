@@ -159,12 +159,13 @@ Disconnecting (onboarding page, or removing the app in Stripe) stops all work on
 1. In Vercel, open **Storage → Create → Neon** (or sign up at neon.tech). Pick the region closest to your customers and your Vercel functions, for example **AWS Sydney (ap-southeast-2)** with Vercel region **syd1**. Keeping both in one region matters more for speed than the plan you choose.
 2. Neon gives two connection strings. Use the **pooled** one as `DATABASE_URL` (the app) and the **direct** one as `DIRECT_URL` (migrations).
 3. In Vercel, import the GitHub repo and set **Root Directory** to `apps/web`. Under Settings → Functions, set the region to match the database.
-4. Add environment variables: `DATABASE_URL`, `DIRECT_URL`, `STRIPE_SECRET_KEY` (test), `STRIPE_WEBHOOK_SECRET`, `RETRYHAWK_LINK_SECRET`, `CRON_SECRET`, `RETRYHAWK_APP_URL`, and optionally `RESEND_API_KEY`.
-5. Create the tables once from your machine:
-   ```bash
-   DIRECT_URL="<neon direct url>" npm run db:deploy
-   DATABASE_URL="<neon direct url>" npm run db:seed
-   ```
+4. Add environment variables: `DATABASE_URL`, `DIRECT_URL`, `STRIPE_SECRET_KEY` (test), `STRIPE_WEBHOOK_SECRET`, `RETRYHAWK_LINK_SECRET`, `CRON_SECRET`, `RETRYHAWK_APP_URL`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and optionally `RESEND_API_KEY`, `STRIPE_CONNECT_CLIENT_ID`, `STRIPE_CONNECT_WEBHOOK_SECRET`.
+5. Tables are created automatically. Vercel runs `vercel-build` (in `apps/web/package.json`), which calls `scripts/migrate-on-deploy.mjs` before `next build`:
+   - **Production deploys** apply any pending migrations. It uses `DIRECT_URL`, or `DATABASE_URL_UNPOOLED` from Vercel's Neon integration, and falls back to `DATABASE_URL`. If no database URL is set, the build fails with a message, so a site that can't sign anyone in never goes live.
+   - **Preview deploys** skip migrations, because previews usually share the production database. Set `RETRYHAWK_MIGRATE_PREVIEWS=true` if your previews have their own database.
+   - Migrations only apply committed files and never reset data. If one fails, the deploy stops and the previous version keeps running.
+
+   No seeding is needed in production: the first person to register a company becomes its owner. To migrate by hand instead: `DIRECT_URL="<neon direct url>" npm run db:deploy`.
 6. In Stripe (test mode) → Developers → Webhooks, add `https://<your-app>.vercel.app/api/webhooks/stripe` and use that endpoint's signing secret for `STRIPE_WEBHOOK_SECRET`.
 7. Steps are run by Vercel Cron calling `/api/cron/run-due` (see `apps/web/vercel.json`, every 5 minutes). The Hobby plan only allows daily crons, so on Hobby either upgrade or run `npm run worker` on a small always-on host (Railway, Render or Fly.io) pointed at the same database.
 
