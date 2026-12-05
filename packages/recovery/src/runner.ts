@@ -67,6 +67,8 @@ async function claimDue(workerId: string, asOf: Date, limit: number): Promise<st
     WHERE id IN (
       SELECT f.id FROM "FailedPayment" f
       WHERE f.status = 'active'
+        -- Nothing runs for an account that's been disconnected (here or from Stripe).
+        AND EXISTS (SELECT 1 FROM "Connection" c WHERE c."merchantId" = f."merchantId" AND c.provider = f.provider AND c.status = 'active')
         AND (f."lockedUntil" IS NULL OR f."lockedUntil" < (now() AT TIME ZONE 'UTC'))
         AND NOT EXISTS (SELECT 1 FROM "Review" r WHERE r."failedPaymentId" = f.id AND r.status = 'pending')
         AND (
@@ -118,9 +120,15 @@ async function decisionFor(p: Loaded, job: Job | null, source: "sequence" | "man
  * Run the next step for one invoice. `onlyIfDue` is the worker's mode;
  * without it the next step runs now (the dashboard's "Run next step").
  */
+/** True when the merchant has an active connection to this payment's billing provider. */
+async function connected(merchantId: string, provider: string) {
+  return (await prisma().connection.count({ where: { merchantId, provider: provider as never, status: "active" } })) > 0;
+}
+
 export async function runNextStep(paymentId: string, opts: { asOf?: Date; onlyIfDue?: boolean; simulate?: boolean } = {}): Promise<string> {
   const p = await loadPayment(paymentId);
   if (p.status !== "active") return `skipped: payment is ${p.status}`;
+  if (!(await connected(p.merchantId, p.provider))) return "skipped: billing account disconnected";
   if (p.reviews.length) return "waiting for owner review";
   const asOf = opts.asOf ?? new Date();
   const job = p.jobs.find((j) => !j.awaitingReviewId) ?? null;
@@ -358,6 +366,11 @@ export async function manualAction(paymentId: string, a: ManualAction, actor: st
   const now = new Date();
   const open = p.status === "active" || p.status === "paused";
   const event = (data: { type: string; title: string; detail?: string; result?: string }) => db.paymentEvent.create({ data: { failedPaymentId: p.id, at: now, actor, ...data } });
+  // Anything that reaches the customer or Stripe needs a live connection. Notes and
+  // bookkeeping (pause, mark recovered, cancel in RetryHawk) still work.
+  if ((a.action === "retry_now" || a.action === "send_reminder" || a.action === "run_next") && !(await connected(p.merchantId, p.provider))) {
+    throw new Error("Stripe is disconnected for this account. Reconnect it to retry or send reminders.");
+  }
   switch (a.action) {
     case "retry_now": {
       if (!open) throw new Error("This payment is not in recovery.");

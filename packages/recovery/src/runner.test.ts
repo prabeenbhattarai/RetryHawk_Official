@@ -192,3 +192,25 @@ describe("links and copy", () => {
     }
   });
 });
+
+describe("disconnected accounts", () => {
+  beforeEach(reset);
+
+  it("stops all work when Stripe is disconnected, and picks up again after reconnecting", async () => {
+    const p = await failed();
+    const FAR = new Date(p.failedAt.getTime() + 60 * 86_400_000);
+    await db.connection.updateMany({ where: { merchantId: MERCHANT }, data: { status: "revoked" } });
+
+    const s = await runDue({ asOf: FAR, simulate: true });
+    expect(s.results.find((r) => r.paymentId === p.id)).toBeUndefined();
+    expect(await runNextStep(p.id, { asOf: FAR, simulate: true })).toBe("skipped: billing account disconnected");
+    await expect(manualAction(p.id, { action: "retry_now" }, "Owner")).rejects.toThrow(/disconnected/);
+    await expect(manualAction(p.id, { action: "send_reminder", channel: "email" }, "Owner")).rejects.toThrow(/disconnected/);
+    expect(await db.retryAttempt.count({ where: { failedPaymentId: p.id } })).toBe(0);
+    expect(await db.message.count({ where: { failedPaymentId: p.id } })).toBe(0);
+
+    await db.connection.updateMany({ where: { merchantId: MERCHANT }, data: { status: "active" } });
+    const again = await runDue({ asOf: FAR, simulate: true });
+    expect(again.results.find((r) => r.paymentId === p.id)).toBeDefined();
+  });
+});
