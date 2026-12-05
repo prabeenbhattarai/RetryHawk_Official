@@ -53,8 +53,18 @@ export function useApi<T>(path: string | null) {
     load();
   }, [load]);
 
+  // "Reload data" (e.g. after new Stripe activity) refetches everything on screen.
+  useEffect(() => {
+    window.addEventListener(RELOAD_ALL, load);
+    return () => window.removeEventListener(RELOAD_ALL, load);
+  }, [load]);
+
   return { data, error, loading, reload: load, setData };
 }
+
+const RELOAD_ALL = "retryhawk:reload-all";
+/** Refetch every useApi currently mounted. */
+export const reloadAllData = () => typeof window !== "undefined" && window.dispatchEvent(new Event(RELOAD_ALL));
 
 /** Broadcast that server data changed so shell widgets (counts, ROI) refresh. */
 export const notifyChange = () => typeof window !== "undefined" && window.dispatchEvent(new Event("retryhawk:changed"));

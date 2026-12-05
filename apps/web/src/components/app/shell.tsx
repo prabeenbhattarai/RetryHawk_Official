@@ -16,6 +16,7 @@ import { ThemeToggle } from "@/components/theme";
 import { LiveStatus } from "./data-mode";
 import { CommandPalette } from "./command-palette";
 import { SimulateModal } from "./simulate-modal";
+import { NewDataBar } from "./new-data-bar";
 
 type NavItem = { href: string; label: string; icon: ReactNode; badge?: "active" | "new" | "reviews" };
 const NAV: { group: string; items: NavItem[] }[] = [
@@ -235,6 +236,7 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
           )}
         </header>
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {!setup && <NewDataBar />}
           {connectedNote !== null && (
             <div className="mb-5 flex animate-fade-up items-center gap-3 rounded-2xl border border-forest/20 bg-mint px-4 py-3 text-[13px] text-forest">
               <span className="grid size-7 shrink-0 place-items-center rounded-full bg-forest text-revive">✓</span>

@@ -58,9 +58,14 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
   const s = stripe();
   if (!s) return { state: "no_key", message: "STRIPE_SECRET_KEY isn't set on this server, so Stripe data can't be read." };
 
-  const cached = await db.stripeSnapshot.findUnique({ where: { merchantId: merchant.id } });
+  const [cached, m] = await Promise.all([
+    db.stripeSnapshot.findUnique({ where: { merchantId: merchant.id } }),
+    db.merchant.findUnique({ where: { id: merchant.id }, select: { stripeChangedAt: true } }),
+  ]);
   const usable = cached && cached.accountId === conn.externalAccountId;
-  if (usable && !opts.refresh && Date.now() - cached.computedAt.getTime() < FRESH_MS) {
+  // A webhook since the snapshot means Stripe has newer data than we do.
+  const changedSince = !!(cached && m?.stripeChangedAt && m.stripeChangedAt > cached.computedAt);
+  if (usable && !opts.refresh && !changedSince && Date.now() - cached.computedAt.getTime() < FRESH_MS) {
     return ready(merchant.id, conn, cached.data as unknown as Snapshot, cached.computedAt);
   }
 

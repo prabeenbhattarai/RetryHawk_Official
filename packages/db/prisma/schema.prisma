@@ -78,6 +78,9 @@ model Merchant {
   reviewPolicy Json
   /// Branding, sending domain, notifications and retry preferences (MerchantSettings in @retryhawk/recovery)
   settings     Json     @default("{}")
+  /// Last time a Stripe webhook changed this company's business data (subscriptions,
+  /// invoices, refunds). The dashboard compares it with what it loaded to offer a reload.
+  stripeChangedAt DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

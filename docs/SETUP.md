@@ -147,7 +147,9 @@ This is how other businesses connect their Stripe to RetryHawk. Your own test ke
    stripe listen --forward-connect-to localhost:3000/api/webhooks/stripe
    ```
 
-   Put the printed secret in `STRIPE_CONNECT_WEBHOOK_SECRET`. In production, add an endpoint with "Listen to events on Connected accounts" for `invoice.payment_failed`, `invoice.paid`, `invoice.payment_succeeded`, `customer.subscription.updated`, `customer.subscription.deleted`, `charge.dispute.created`, `account.application.deauthorized`.
+   Put the printed secret in `STRIPE_CONNECT_WEBHOOK_SECRET`. In production, add an endpoint with "Listen to events on Connected accounts" for `invoice.payment_failed`, `invoice.paid`, `invoice.payment_succeeded`, `invoice.voided`, `invoice.marked_uncollectible`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `customer.subscription.paused`, `customer.subscription.resumed`, `charge.refunded`, `charge.dispute.created`, `charge.dispute.closed`, `account.application.deauthorized`.
+
+   The subscription, refund and invoice-status events keep the "Your Stripe business" numbers current: when one arrives, open dashboards show **New activity in Stripe · Reload data**.
 4. Sign in, open `/onboarding`, pick Stripe, **Connect Stripe**. After you approve, RetryHawk imports open invoices that failed in the last 90 days and plans their recovery.
 
 Disconnecting (onboarding page, or removing the app in Stripe) stops all work on that account.

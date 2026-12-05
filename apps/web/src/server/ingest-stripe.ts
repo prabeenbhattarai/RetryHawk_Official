@@ -57,6 +57,11 @@ export async function ingestStripeEvent(event: Stripe.Event): Promise<IngestResu
   if (!connection) return finish("ignored", `No merchant is connected for Stripe account "${accountId}". Run the db seed or connect the account.`);
   if (connection.status !== "active") return finish("ignored", `The connection for ${accountId} is ${connection.status}`);
   if (event.livemode && !connection.livemode) return finish("ignored", "Live-mode event received on a test-mode connection");
+  if (BUSINESS_EVENTS.has(event.type)) {
+    // The dashboard's numbers are out of date now; it offers the user a reload.
+    // Best effort: a failed stamp must never block recovery work on this event.
+    await db.merchant.update({ where: { id: connection.merchantId }, data: { stripeChangedAt: new Date() } }).catch((e) => console.error("[stripe webhook] changedAt", e));
+  }
 
   try {
     const r = await route(event, connection);
@@ -66,6 +71,14 @@ export async function ingestStripeEvent(event: Stripe.Event): Promise<IngestResu
     throw e; // non-2xx so Stripe retries the delivery
   }
 }
+
+/** Events that change MRR, revenue, subscriptions or payment health. */
+const BUSINESS_EVENTS = new Set([
+  "customer.subscription.created", "customer.subscription.updated", "customer.subscription.deleted",
+  "customer.subscription.paused", "customer.subscription.resumed", "customer.subscription.trial_will_end",
+  "invoice.paid", "invoice.payment_succeeded", "invoice.payment_failed", "invoice.voided", "invoice.marked_uncollectible",
+  "charge.refunded", "charge.dispute.created", "charge.dispute.closed",
+]);
 
 async function route(event: Stripe.Event, conn: Connection): Promise<Omit<IngestResult, "status"> & { status: "processed" | "ignored" }> {
   switch (event.type) {
