@@ -1,4 +1,4 @@
-import { isDryRun } from "@retryhawk/recovery";
+import { envFlag, isDryRun } from "@retryhawk/recovery";
 import { prisma } from "@retryhawk/db";
 import { isLive } from "@/server/live";
 import { currentSession } from "@/server/session";
@@ -21,6 +21,16 @@ export async function GET() {
   return Response.json({
     connected,
     keyMode: key.startsWith("sk_live_") ? "live" : key ? "test" : null,
+    // What this deployment sees, without revealing any secret values.
+    config: {
+      allowLive: envFlag("RETRYHAWK_ALLOW_LIVE"),
+      allowLiveIsSet: process.env.RETRYHAWK_ALLOW_LIVE !== undefined,
+      dryRunFlag: envFlag("RETRYHAWK_DRY_RUN"),
+      connectClientId: process.env.STRIPE_CONNECT_CLIENT_ID ? "set" : "missing",
+      connectWebhookSecret: process.env.STRIPE_CONNECT_WEBHOOK_SECRET ? "set" : "missing",
+      appUrl: process.env.RETRYHAWK_APP_URL?.trim() ?? null,
+      vercelEnv: process.env.VERCEL_ENV ?? null,
+    },
     signedIn: !!session,
     live,
     database,
