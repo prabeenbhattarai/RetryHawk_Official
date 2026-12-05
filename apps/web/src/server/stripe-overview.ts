@@ -62,7 +62,8 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
     db.stripeSnapshot.findUnique({ where: { merchantId: merchant.id } }),
     db.merchant.findUnique({ where: { id: merchant.id }, select: { stripeChangedAt: true } }),
   ]);
-  const usable = cached && cached.accountId === conn.externalAccountId;
+  const cacheKey = `${conn.externalAccountId}:${conn.livemode ? "live" : "test"}`;
+  const usable = cached && cached.accountId === cacheKey;
   // Refresh at most once a minute per company: each one reads thousands of Stripe records.
   if (opts.refresh && usable && Date.now() - cached.computedAt.getTime() < 60_000) opts = { ...opts, refresh: false };
   // A webhook since the snapshot means Stripe has newer data than we do.
@@ -86,8 +87,8 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
     await db.$transaction([
       db.stripeSnapshot.upsert({
         where: { merchantId: merchant.id },
-        create: { merchantId: merchant.id, accountId: conn.externalAccountId, data: snap as never, computedAt },
-        update: { accountId: conn.externalAccountId, data: snap as never, computedAt },
+        create: { merchantId: merchant.id, accountId: cacheKey, data: snap as never, computedAt },
+        update: { accountId: cacheKey, data: snap as never, computedAt },
       }),
       db.metricDaily.upsert({ where: { merchantId_day: { merchantId: merchant.id, day } }, create: { merchantId: merchant.id, day, ...row }, update: row }),
     ]);

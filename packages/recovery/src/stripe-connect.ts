@@ -28,9 +28,27 @@ export function connectAuthorizeUrl(state: string, prefill?: { email?: string; u
 
 /** Finish OAuth: swap the code for the connected account id and store the connection. */
 export async function completeConnect(merchantId: string, code: string) {
-  const s = stripe();
+  let s: ReturnType<typeof stripe>;
+  try {
+    s = stripe();
+  } catch (e) {
+    // e.g. a live key without RETRYHAWK_ALLOW_LIVE=true
+    throw new ConnectError(e instanceof Error ? e.message : "The Stripe key on this server can't be used.");
+  }
   if (!s) throw new ConnectError("STRIPE_SECRET_KEY is not set.");
-  const token = await s.oauth.token({ grant_type: "authorization_code", code });
+  let token: Awaited<ReturnType<typeof s.oauth.token>>;
+  try {
+    token = await s.oauth.token({ grant_type: "authorization_code", code });
+  } catch (e) {
+    // Stripe's OAuth errors are safe to show and say exactly what's wrong.
+    const msg = e instanceof Error ? e.message : String(e);
+    const hint = /does not belong|not belong to you|no such authorization code|invalid_grant/i.test(msg)
+      ? " This usually means STRIPE_SECRET_KEY and STRIPE_CONNECT_CLIENT_ID come from different Stripe accounts, or one is test and the other live."
+      : /expired|already been used/i.test(msg)
+        ? " Click Connect Stripe again."
+        : "";
+    throw new ConnectError(`Stripe refused the connection: ${msg}.${hint}`.replace(/\.\./g, "."));
+  }
   const accountId = token.stripe_user_id;
   if (!accountId) throw new ConnectError("Stripe didn't return an account id.");
   const db = prisma();
