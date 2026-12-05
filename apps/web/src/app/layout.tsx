@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Script from "next/script";
 import { Bricolage_Grotesque, Onest, Spline_Sans_Mono } from "next/font/google";
 import { ToastProvider } from "@/components/ui/toast";
+import { NavProgress } from "@/components/nav-progress";
 import { THEME_SCRIPT } from "@/components/theme";
 import "./globals.css";
 
@@ -25,6 +26,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         </Script>
       </head>
       <body className="min-h-full" suppressHydrationWarning>
+        <NavProgress />
         <ToastProvider>{children}</ToastProvider>
       </body>
     </html>

@@ -25,6 +25,7 @@ function VerifyEmail() {
   const [error, setError] = useState<string | null>(null);
   const [devCode, setDevCode] = useState<string | null>(null);
   const [cooldown, setCooldown] = useState(30);
+  const [resending, setResending] = useState(false);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
 
   useEffect(() => {
@@ -109,9 +110,10 @@ function VerifyEmail() {
       </form>
       <div className="mt-5 flex items-center justify-between text-xs text-muted">
         <button
-          disabled={cooldown > 0}
+          disabled={cooldown > 0 || resending}
           className="cursor-pointer font-medium text-ink hover:underline disabled:cursor-default disabled:text-faint disabled:no-underline"
           onClick={async () => {
+            setResending(true);
             try {
               const r = await api<{ devCode: string }>("/api/auth/resend", { json: { email } });
               sessionStorage.setItem("rh_dev_code", r.devCode);
@@ -120,10 +122,12 @@ function VerifyEmail() {
               toast({ kind: "success", title: "New code sent" });
             } catch (e) {
               setError((e as Error).message);
+            } finally {
+              setResending(false);
             }
           }}
         >
-          {cooldown > 0 ? `Resend code in ${cooldown}s` : "Resend code"}
+          {resending ? "Sending…" : cooldown > 0 ? `Resend code in ${cooldown}s` : "Resend code"}
         </button>
         <a href="/signup" className="hover:text-ink">Wrong email?</a>
       </div>

@@ -1,7 +1,7 @@
 "use client";
 
 import { ArrowDownRight, ArrowUpRight, Loader2, X } from "lucide-react";
-import { useEffect, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
+import { useEffect, useRef, useState, type ButtonHTMLAttributes, type InputHTMLAttributes, type ReactNode, type SelectHTMLAttributes, type TextareaHTMLAttributes } from "react";
 import { createPortal } from "react-dom";
 import type { DeclineCategory, PaymentStatus } from "@/lib/types";
 import { CATEGORY_META } from "@retryhawk/core";
@@ -20,13 +20,40 @@ const BTN: Record<BtnVariant, string> = {
   danger: "bg-surface text-ember border border-line hover:bg-ember-soft hover:border-ember/30",
   dark: "bg-white/10 text-white hover:bg-white/15 border border-white/10",
 };
+/**
+ * When onClick returns a promise (anything that waits on the server), the button shows a
+ * spinner and stays disabled until it settles, so every action gives feedback and can't
+ * be double-submitted. `loading` still works for state the caller tracks itself.
+ */
 export function Button({
-  variant = "primary", size = "md", loading, icon, className, children, ...rest
+  variant = "primary", size = "md", loading, icon, className, children, onClick, ...rest
 }: ButtonHTMLAttributes<HTMLButtonElement> & { variant?: BtnVariant; size?: "xs" | "sm" | "md" | "lg"; loading?: boolean; icon?: ReactNode }) {
+  const [pending, setPending] = useState(false);
+  const alive = useRef(true);
+  useEffect(() => {
+    alive.current = true;
+    return () => {
+      alive.current = false;
+    };
+  }, []);
+  const busy = loading || pending;
+  const handleClick = onClick
+    ? (e: React.MouseEvent<HTMLButtonElement>) => {
+        const r: unknown = onClick(e);
+        if (r && typeof (r as Promise<unknown>).then === "function") {
+          setPending(true);
+          (r as Promise<unknown>)
+            .catch((err) => console.error(err)) // the handler shows its own error message
+            .finally(() => alive.current && setPending(false));
+        }
+      }
+    : undefined;
   return (
     <button
       {...rest}
-      disabled={rest.disabled || loading}
+      onClick={handleClick}
+      aria-busy={busy || undefined}
+      disabled={rest.disabled || busy}
       className={cn(
         "inline-flex items-center justify-center gap-1.5 rounded-lg font-medium whitespace-nowrap transition-all active:translate-y-px disabled:opacity-50 disabled:pointer-events-none focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-revive focus-visible:ring-offset-2 focus-visible:ring-offset-paper cursor-pointer",
         size === "xs" && "h-7 px-2 text-xs",
@@ -37,7 +64,7 @@ export function Button({
         className,
       )}
     >
-      {loading ? <Loader2 className="size-4 animate-spin" /> : icon}
+      {busy ? <Loader2 className="size-4 animate-spin" /> : icon}
       {children}
     </button>
   );

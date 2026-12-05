@@ -1,10 +1,10 @@
 "use client";
 
 import {
-  Activity, BarChart3, Bell, BookOpen, CalendarClock, ChevronsUpDown, CreditCard, FileClock, FlaskConical, LayoutGrid, LogOut,
+  Activity, BarChart3, Loader2, Bell, BookOpen, CalendarClock, ChevronsUpDown, CreditCard, FileClock, FlaskConical, LayoutGrid, LogOut,
   Mail, Menu, Plug, Route, Search, Settings, ShieldCheck, Sparkles, Terminal, Wallet, Zap,
 } from "lucide-react";
-import Link from "next/link";
+import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import { api, useApi, useOnChange } from "@/lib/client";
@@ -58,6 +58,7 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [simOpen, setSimOpen] = useState(false);
   const [userMenu, setUserMenu] = useState(false);
+  const [signingOut, setSigningOut] = useState(false);
   const [mobileNav, setMobileNav] = useState(false);
   const [navPath, setNavPath] = useState(pathname);
   const [connectedNote, setConnectedNote] = useState<number | null>(null);
@@ -148,7 +149,7 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
                     )}
                   >
                     {active && <span className="absolute top-2 bottom-2 -left-3 w-[3px] rounded-r bg-revive" />}
-                    <span className={cn(active ? "text-revive" : "text-white/45 group-hover:text-white/80")}>{it.icon}</span>
+                    <NavIcon icon={it.icon} active={active} />
                     <span className="flex-1">{it.label}</span>
                     {it.badge === "active" && !!k?.activeCount && <span className="num rounded-md bg-ember/90 px-1.5 text-[10px] font-semibold text-white">{k.activeCount}</span>}
                     {it.badge === "new" && <span className="rounded-md bg-revive/15 px-1.5 text-[10px] font-semibold text-revive">Live</span>}
@@ -184,14 +185,16 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
                   <Zap className="size-4" /> Connections
                 </Link>
                 <button
-                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] text-white/80 hover:bg-white/10"
+                  disabled={signingOut}
+                  className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-[13px] text-white/80 hover:bg-white/10 disabled:opacity-60"
                   onClick={async () => {
-                    await api("/api/auth/logout", { json: {} });
+                    setSigningOut(true);
+                    await api("/api/auth/logout", { json: {} }).catch(() => null);
                     router.push("/login");
                     router.refresh();
                   }}
                 >
-                  <LogOut className="size-4" /> Sign out
+                  {signingOut ? <Loader2 className="size-4 animate-spin" /> : <LogOut className="size-4" />} {signingOut ? "Signing out…" : "Sign out"}
                 </button>
               </div>
             )}
@@ -257,6 +260,12 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
       <SimulateModal open={simOpen} onClose={() => setSimOpen(false)} />
     </div>
   );
+}
+
+/** Sidebar icon that turns into a spinner while its page is loading. */
+function NavIcon({ icon, active }: { icon: ReactNode; active: boolean }) {
+  const { pending } = useLinkStatus();
+  return <span className={cn(active || pending ? "text-revive" : "text-white/45 group-hover:text-white/80")}>{pending ? <Loader2 className="animate-spin" /> : icon}</span>;
 }
 
 export function PageHeader({ title, subtitle, actions, eyebrow }: { title: ReactNode; subtitle?: ReactNode; actions?: ReactNode; eyebrow?: ReactNode }) {
