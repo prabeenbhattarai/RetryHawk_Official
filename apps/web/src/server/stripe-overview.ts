@@ -1,0 +1,110 @@
+import "server-only";
+import { prisma } from "@retryhawk/db";
+import { computeStripeMetrics, stripe, stripeAccountOpts, toInvoiceLite, toSubLite, type StripeMetrics } from "@retryhawk/recovery";
+import { requireMerchant } from "./session";
+
+// The connected Stripe account's business overview: MRR, revenue, subscriptions,
+// churn and payment health. Pulled from Stripe, cached as a snapshot (Stripe calls
+// take seconds on big accounts) and written to a daily history row.
+
+const FRESH_MS = 15 * 60_000;
+const MAX_SUBS = 5000;
+const MAX_INVOICES = 10_000;
+
+export type StripeOverview =
+  | { state: "not_connected" }
+  | { state: "no_key"; message: string }
+  | { state: "error"; message: string; account: string }
+  | {
+      state: "ready";
+      account: string;
+      livemode: boolean;
+      computedAt: string;
+      metrics: StripeMetrics;
+      truncated: boolean;
+      history: { day: string; mrr: number; activeSubs: number }[];
+    };
+
+/** For the signed-in user's company. */
+export async function stripeOverview(opts: { refresh?: boolean } = {}): Promise<StripeOverview> {
+  const { merchant } = await requireMerchant();
+  return overviewFor(merchant.id, opts);
+}
+
+/**
+ * Daily pass for the cron: records today's metrics for connected companies that
+ * don't have a row yet, so history builds up even when nobody opens the dashboard.
+ */
+export async function recordDailyMetrics(limit = 5) {
+  const today = new Date(new Date().toISOString().slice(0, 10));
+  const where = { connections: { some: { provider: "stripe" as const, status: "active" as const } }, metricsDaily: { none: { day: today } } };
+  // Start at a random place so a company whose Stripe calls keep failing can't block the rest.
+  const total = await prisma().merchant.count({ where });
+  const skip = total > limit ? Math.floor(Math.random() * (total - limit + 1)) : 0;
+  const due = await prisma().merchant.findMany({ where, select: { id: true }, orderBy: { id: "asc" }, skip, take: limit });
+  let recorded = 0;
+  for (const m of due) {
+    const r = await overviewFor(m.id, { refresh: true }).catch(() => null);
+    if (r?.state === "ready") recorded++;
+  }
+  return { checked: due.length, recorded };
+}
+
+async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Promise<StripeOverview> {
+  const merchant = { id: merchantId };
+  const db = prisma();
+  const conn = await db.connection.findFirst({ where: { merchantId: merchant.id, provider: "stripe", status: "active" }, orderBy: { connectedAt: "desc" } });
+  if (!conn) return { state: "not_connected" };
+  const s = stripe();
+  if (!s) return { state: "no_key", message: "STRIPE_SECRET_KEY isn't set on this server, so Stripe data can't be read." };
+
+  const cached = await db.stripeSnapshot.findUnique({ where: { merchantId: merchant.id } });
+  const usable = cached && cached.accountId === conn.externalAccountId;
+  if (usable && !opts.refresh && Date.now() - cached.computedAt.getTime() < FRESH_MS) {
+    return ready(merchant.id, conn, cached.data as unknown as Snapshot, cached.computedAt);
+  }
+
+  try {
+    const req = stripeAccountOpts(conn.externalAccountId);
+    const since = Math.floor(Date.now() / 1000) - 400 * 86_400; // a little over a year
+    const [subs, invoices] = await Promise.all([
+      s.subscriptions.list({ status: "all", limit: 100 }, req).autoPagingToArray({ limit: MAX_SUBS }),
+      s.invoices.list({ created: { gte: since }, limit: 100 }, req).autoPagingToArray({ limit: MAX_INVOICES }),
+    ]);
+    const metrics = computeStripeMetrics(subs.map(toSubLite), invoices.map(toInvoiceLite));
+    const snap: Snapshot = { metrics, truncated: subs.length >= MAX_SUBS || invoices.length >= MAX_INVOICES };
+    const computedAt = new Date();
+    const day = new Date(computedAt.toISOString().slice(0, 10));
+    const row = { currency: metrics.currency, mrrMinor: metrics.mrr, activeSubs: metrics.activeSubscriptions, revenue30: metrics.revenue30, successRate: metrics.payments90.successRate };
+    await db.$transaction([
+      db.stripeSnapshot.upsert({
+        where: { merchantId: merchant.id },
+        create: { merchantId: merchant.id, accountId: conn.externalAccountId, data: snap as never, computedAt },
+        update: { accountId: conn.externalAccountId, data: snap as never, computedAt },
+      }),
+      db.metricDaily.upsert({ where: { merchantId_day: { merchantId: merchant.id, day } }, create: { merchantId: merchant.id, day, ...row }, update: row }),
+    ]);
+    return ready(merchant.id, conn, snap, computedAt);
+  } catch (e) {
+    console.error("[stripe overview]", e);
+    // Stripe being slow or down shouldn't blank the page: show the last good numbers.
+    if (usable) return ready(merchant.id, conn, cached.data as unknown as Snapshot, cached.computedAt);
+    const message = e instanceof Error && /permission|access/i.test(e.message) ? "RetryHawk doesn't have permission to read this Stripe account. Reconnect Stripe." : "Couldn't read data from Stripe right now. Try Refresh in a minute.";
+    return { state: "error", message, account: conn.externalAccountId };
+  }
+}
+
+type Snapshot = { metrics: StripeMetrics; truncated: boolean };
+
+async function ready(merchantId: string, conn: { externalAccountId: string; livemode: boolean }, snap: Snapshot, computedAt: Date): Promise<StripeOverview> {
+  const rows = await prisma().metricDaily.findMany({ where: { merchantId }, orderBy: { day: "asc" }, take: 400 });
+  return {
+    state: "ready",
+    account: conn.externalAccountId,
+    livemode: conn.livemode,
+    computedAt: computedAt.toISOString(),
+    metrics: snap.metrics,
+    truncated: snap.truncated,
+    history: rows.map((r) => ({ day: r.day.toISOString().slice(0, 10), mrr: r.mrrMinor, activeSubs: r.activeSubs })),
+  };
+}

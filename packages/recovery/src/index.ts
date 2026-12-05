@@ -11,3 +11,4 @@ export * from "./settings";
 export * from "./accounts";
 export * from "./stripe-connect";
 export * from "./stripe-actions";
+export * from "./stripe-metrics";

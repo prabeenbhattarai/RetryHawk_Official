@@ -290,3 +290,13 @@ html { transition: background-color .25s ease; }
 @media (prefers-reduced-motion: reduce) {
   .rh-roll, .rh-navlogo:hover .rh-roll { animation: none; }
 }
+
+/* Chart series (validated: lightness band, chroma, colorblind separation, contrast) */
+:root {
+  --chart-1: #238b57;
+  --chart-2: #6a5fd8;
+}
+.dark {
+  --chart-1: #3aa36a;
+  --chart-2: #7c74e8;
+}

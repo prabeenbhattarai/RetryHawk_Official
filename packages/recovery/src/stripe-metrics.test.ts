@@ -1,0 +1,133 @@
+import { describe, expect, it } from "vitest";
+import { computeStripeMetrics, convertMinor, toSubLite, type InvoiceLite, type SubLite } from "./stripe-metrics";
+
+const NOW = Date.UTC(2026, 11, 5, 12); // 5 Dec 2026
+const now = NOW / 1000;
+const DAY = 86_400;
+const ago = (d: number) => Math.round(now - d * DAY);
+
+const sub = (o: Partial<SubLite>): SubLite => ({
+  id: "sub", customer: "cus", status: "active", created: ago(200), endedAt: null, trialEnd: null, periodEnd: ago(-10),
+  cancelAtPeriodEnd: false, currency: "USD", periodAmount: 2900, monthlyAmount: 2900, ...o,
+});
+const inv = (o: Partial<InvoiceLite>): InvoiceLite => ({
+  id: "in", customer: "cus", created: ago(5), status: "paid", amountDue: 2900, amountPaid: 2900, currency: "USD", attemptCount: 1, paidAt: ago(5), ...o,
+});
+
+describe("MRR and subscriptions", () => {
+  it("counts active and past-due subscriptions, not trials or cancelled ones", () => {
+    const m = computeStripeMetrics(
+      [
+        sub({ id: "a", customer: "c1" }),
+        sub({ id: "b", customer: "c2", status: "past_due", monthlyAmount: 1000, periodAmount: 1000 }),
+        sub({ id: "t", customer: "c3", status: "trialing", trialEnd: ago(-7) }),
+        sub({ id: "x", customer: "c4", status: "canceled", endedAt: ago(10) }),
+        sub({ id: "i", customer: "c5", status: "incomplete" }),
+      ],
+      [],
+      NOW,
+    );
+    expect(m.mrr).toBe(3900);
+    expect(m.arr).toBe(3900 * 12);
+    expect(m.activeSubscriptions).toBe(2);
+    expect(m.trialing).toBe(1);
+    expect(m.pastDue).toBe(1);
+    expect(m.payingCustomers).toBe(2);
+    expect(m.arpu).toBe(1950);
+  });
+
+  it("rebuilds MRR 30 days ago and churn from start and end dates", () => {
+    const m = computeStripeMetrics(
+      [
+        sub({ id: "old" }),
+        sub({ id: "new", created: ago(3) }),
+        sub({ id: "gone", status: "canceled", endedAt: ago(10) }),
+      ],
+      [],
+      NOW,
+    );
+    expect(m.mrrPrev30).toBe(2900 * 2); // "old" and "gone" were billing then
+    expect(m.mrr).toBe(2900 * 2); // "old" and "new" now
+    expect(m.newSubscriptions30).toBe(1);
+    expect(m.churned30).toBe(1);
+    expect(m.churnRate30).toBeCloseTo(0.5);
+  });
+
+  it("normalises yearly and weekly prices to a month", () => {
+    const base = { id: "s", customer: "c", status: "active", created: ago(10), start_date: ago(10), ended_at: null, trial_end: null, cancel_at_period_end: false, currency: "usd" };
+    const yearly = toSubLite({ ...base, items: { data: [{ quantity: 2, current_period_end: ago(-300), price: { unit_amount: 12000, recurring: { interval: "year", interval_count: 1 } } }] } } as never);
+    expect(yearly.monthlyAmount).toBe(2000);
+    expect(yearly.periodAmount).toBe(24000);
+    const weekly = toSubLite({ ...base, items: { data: [{ quantity: 1, price: { unit_amount: 1200, recurring: { interval: "week", interval_count: 1 } } }] } } as never);
+    expect(weekly.monthlyAmount).toBe(5200);
+  });
+
+  it("lists renewals in the next 7 days and subscriptions set to cancel", () => {
+    const m = computeStripeMetrics([sub({ id: "soon", periodEnd: ago(-3) }), sub({ id: "later", periodEnd: ago(-20) }), sub({ id: "leaving", periodEnd: ago(-2), cancelAtPeriodEnd: true })], [], NOW);
+    expect(m.renewals7d).toEqual({ count: 1, amount: 2900 });
+    expect(m.cancelling).toEqual({ count: 1, mrr: 2900 });
+  });
+});
+
+describe("revenue and payment health", () => {
+  it("sums paid revenue for this and the previous 30 days", () => {
+    const m = computeStripeMetrics([], [inv({ id: "1", paidAt: ago(2) }), inv({ id: "2", paidAt: ago(40), created: ago(40) }), inv({ id: "3", status: "open", amountPaid: 0, paidAt: null })], NOW);
+    expect(m.revenue30).toBe(2900);
+    expect(m.revenuePrev30).toBe(2900);
+  });
+
+  it("splits first-try payments, failures, recoveries and what is still owed", () => {
+    const m = computeStripeMetrics(
+      [],
+      [
+        inv({ id: "ok" }),
+        inv({ id: "ok2" }),
+        inv({ id: "saved", attemptCount: 3 }),
+        inv({ id: "owed", status: "open", amountPaid: 0, paidAt: null, attemptCount: 2, amountDue: 5000 }),
+        inv({ id: "free", amountDue: 0, amountPaid: 0 }),
+        inv({ id: "draft", status: "draft", attemptCount: 0 }),
+      ],
+      NOW,
+    );
+    expect(m.payments90.attempted).toBe(4);
+    expect(m.payments90.paidFirstTry).toBe(2);
+    expect(m.payments90.failed).toBe(2);
+    expect(m.payments90.recoveredAfterFailure).toBe(1);
+    expect(m.payments90.recoveredAmount).toBe(2900);
+    expect(m.payments90.outstandingAmount).toBe(5000);
+    expect(m.payments90.successRate).toBe(0.5);
+  });
+
+  it("builds 12 months of history, oldest first", () => {
+    const m = computeStripeMetrics([sub({ created: ago(100) })], [inv({ id: "a", paidAt: ago(1), created: ago(1) }), inv({ id: "b", status: "open", amountPaid: 0, paidAt: null, attemptCount: 2, created: ago(1) })], NOW);
+    expect(m.monthly).toHaveLength(12);
+    expect(m.monthly[11]).toMatchObject({ month: "2026-12", revenue: 2900, failed: 2900, mrr: 2900 });
+    expect(m.monthly[0].month).toBe("2026-01");
+    expect(m.monthly[0].mrr).toBe(0); // subscription started in August
+    expect(m.trackingSince?.slice(0, 10)).toBe("2026-08-27");
+  });
+
+  it("an empty account gives zeros, not errors", () => {
+    const m = computeStripeMetrics([], [], NOW);
+    expect(m.mrr).toBe(0);
+    expect(m.payments90.successRate).toBe(1);
+    expect(m.trackingSince).toBeNull();
+    expect(m.currency).toBe("USD");
+  });
+});
+
+describe("currencies", () => {
+  it("shows the main currency and converts the rest", () => {
+    const m = computeStripeMetrics([sub({ id: "au", currency: "AUD", monthlyAmount: 10000 }), sub({ id: "us", currency: "USD", monthlyAmount: 100 })], [], NOW);
+    expect(m.currency).toBe("AUD");
+    expect(m.mixedCurrencies).toBe(true);
+    expect(m.mrr).toBe(10000 + convertMinor(100, "USD", "AUD"));
+  });
+
+  it("handles zero-decimal currencies", () => {
+    expect(convertMinor(500, "USD", "USD")).toBe(500);
+    const yen = convertMinor(10000, "USD", "JPY"); // $100 in yen, no minor units
+    expect(yen).toBeGreaterThan(5000);
+    expect(yen).toBeLessThan(30000);
+  });
+});

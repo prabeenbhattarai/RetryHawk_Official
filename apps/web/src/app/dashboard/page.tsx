@@ -4,6 +4,7 @@ import { ArrowRight, CalendarClock, Download, Play, ShieldAlert, Timer, Trending
 import Link from "next/link";
 import { useState } from "react";
 import { PageHeader } from "@/components/app/shell";
+import { StripeBusiness } from "@/components/app/stripe-business";
 import { EVENT_ICON, STEP_ICON, STEP_COLOR, eventTone } from "@/components/app/timeline";
 import { Donut, RecoveryArea, Ring } from "@/components/charts";
 import { Button, Card, CardHeader, CategoryBadge, Delta, Segmented, Skeleton, cn } from "@/components/ui";
@@ -26,6 +27,8 @@ const CHANNEL: Record<Channel, { label: string; color: string }> = {
 export default function OverviewPage() {
   const [range, setRange] = useState<"7d" | "30d" | "90d">("30d");
   const { data, reload } = useApi<OverviewData>(`/api/overview?range=${range}`);
+  const { data: session } = useApi<{ user: { name: string } | null }>("/api/auth/session");
+  const firstName = session?.user?.name?.split(" ")[0];
   const toast = useToast();
   const [running, setRunning] = useState<string | null>(null);
   const k = data?.kpis;
@@ -51,7 +54,7 @@ export default function OverviewPage() {
   return (
     <div className="mx-auto max-w-[1360px]">
       <PageHeader
-        eyebrow={`${greet}, Alex · ${new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}`}
+        eyebrow={`${greet}${firstName ? `, ${firstName}` : ""} · ${new Date().toLocaleDateString("en-US", { weekday: "long", month: "long", day: "numeric" })}`}
         title={
           <>
             Revenue <span className="accent">recovered</span>
@@ -68,6 +71,8 @@ export default function OverviewPage() {
           </>
         }
       />
+
+      <StripeBusiness />
 
       {/* Hero */}
       <div className="grid gap-4 xl:grid-cols-[1.75fr_1fr]">

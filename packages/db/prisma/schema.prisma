@@ -90,6 +90,8 @@ model Merchant {
   reviews        Review[]
   auditLogs      AuditLog[]
   templates      Template[]
+  stripeSnapshot StripeSnapshot?
+  metricsDaily   MetricDaily[]
 }
 
 model Template {
@@ -438,4 +440,30 @@ model ContactRequest {
   message   String?
   status    String   @default("new")
   createdAt DateTime @default(now())
+}
+
+/// Latest business metrics from the connected Stripe account (MRR, revenue, payment health).
+/// Recomputed from Stripe when older than a few minutes, or on Refresh.
+model StripeSnapshot {
+  merchantId String   @id
+  accountId  String
+  data       Json
+  computedAt DateTime @default(now())
+  merchant   Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+}
+
+/// One row per merchant per day, written whenever metrics are computed, so trends are
+/// tracked from the day a merchant connects (on top of the history rebuilt from Stripe).
+model MetricDaily {
+  id           String   @id @default(cuid())
+  merchantId   String
+  day          DateTime @db.Date
+  currency     String
+  mrrMinor     Int
+  activeSubs   Int
+  revenue30    Int
+  successRate  Float
+  merchant     Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@unique([merchantId, day])
 }

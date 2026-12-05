@@ -1,4 +1,5 @@
 import { runDue } from "@retryhawk/recovery";
+import { recordDailyMetrics } from "@/server/stripe-overview";
 
 // GET /api/cron/run-due
 // Runs every recovery step that is due. Called by Vercel Cron (see
@@ -17,5 +18,7 @@ export async function GET(req: Request) {
     return Response.json({ error: "CRON_SECRET is not set" }, { status: 500 });
   }
   const summary = await runDue({ workerId: "cron" });
-  return Response.json(summary);
+  // A few companies per run: each needs Stripe calls, and the cron runs every 5 minutes.
+  const metrics = await recordDailyMetrics(3).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+  return Response.json({ ...summary, metrics });
 }
