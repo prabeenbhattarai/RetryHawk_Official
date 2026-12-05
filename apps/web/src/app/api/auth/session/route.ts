@@ -1,8 +1,7 @@
 import { handle } from "@/lib/server/http";
-import { getSettings } from "@/lib/mock/store";
 import { currentSession } from "@/server/session";
 
-/** Who is signed in. Without a session the demo workspace is shown. */
+/** Who is signed in (public: the site and auth pages ask). */
 export async function GET() {
   return handle(async () => {
     const s = await currentSession().catch(() => null);
@@ -14,6 +13,6 @@ export async function GET() {
         googleEnabled: !!process.env.GOOGLE_CLIENT_ID,
       };
     }
-    return { user: { name: "Alex Rivera", email: "founder@northwind.io", role: "owner" }, merchant: getSettings().merchant, signedIn: false, googleEnabled: !!process.env.GOOGLE_CLIENT_ID };
+    return { user: null, merchant: null, signedIn: false, googleEnabled: !!process.env.GOOGLE_CLIENT_ID };
   });
 }

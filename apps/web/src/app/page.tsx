@@ -2,6 +2,7 @@
 
 import { ArrowRight, ArrowUpRight, BarChart3, CalendarClock, Check, CreditCard, Mail, MessageCircle, MessageSquare, RefreshCw, ScanSearch, ShieldCheck, Smartphone, Sparkles } from "lucide-react";
 import Link from "next/link";
+import { HeroAuthLink } from "@/components/site/hero-auth-link";
 import type { ReactNode } from "react";
 import { Logo } from "@/components/app/logo";
 import { Blob } from "@/components/site/blob";
@@ -108,9 +109,7 @@ function Hero() {
                   <ArrowRight className="size-4" />
                 </span>
               </Link>
-              <Link href="/login" className="inline-flex h-12 items-center rounded-full border-2 border-ink px-7 text-[16px] font-semibold text-ink transition hover:bg-ink hover:text-paper">
-                Sign in to your dashboard
-              </Link>
+              <HeroAuthLink />
             </div>
             <p className="mt-4 text-sm text-muted">Free until we recover your first $500. Business email required.</p>
           </Reveal>

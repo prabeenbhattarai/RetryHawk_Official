@@ -9,6 +9,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Logo, NavLogo } from "@/components/app/logo";
 import { ThemeToggle } from "@/components/theme";
 import { cn } from "@/lib/cn";
+import { initials, useSession } from "@/lib/use-session";
 
 type Item = { label: string; desc: string; href?: string; icon: ReactNode; soon?: boolean };
 type Column = { title: string; items: Item[] };
@@ -197,6 +198,7 @@ const MENUS: Menu[] = [
 export function MegaNav({ pad }: { pad: string }) {
   const [open, setOpen] = useState<string | null>(null);
   const [mobile, setMobile] = useState(false);
+  const session = useSession();
   const closeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const openMenu = (id: string) => {
@@ -227,12 +229,12 @@ export function MegaNav({ pad }: { pad: string }) {
 
   return (
     <header className={cn("fixed inset-x-0 top-0 z-40 py-4", pad)} onMouseLeave={scheduleClose}>
-      <div className="relative grid h-14 grid-cols-[1fr_auto] items-center gap-6 rounded-full border border-ink/10 bg-paper/80 pr-2 pl-5 shadow-[0_8px_30px_-12px_rgba(19,21,15,.25)] backdrop-blur-xl lg:grid-cols-[1fr_auto_1fr]">
+      <div className="relative grid h-14 grid-cols-[1fr_auto] items-center gap-6 rounded-full border border-ink/10 bg-paper/80 pr-2 pl-5 shadow-[0_8px_30px_-12px_rgba(19,21,15,.25)] backdrop-blur-xl xl:grid-cols-[1fr_auto_1fr]">
         <Link href="/" aria-label="RetryHawk home" className="flex items-center justify-self-start" onClick={() => setOpen(null)}>
           <NavLogo />
         </Link>
 
-        <nav className="hidden items-center gap-1 lg:flex" aria-label="Main">
+        <nav className="hidden items-center gap-1 xl:flex" aria-label="Main">
           {MENUS.map((m) => (
             <button
               key={m.id}
@@ -261,13 +263,22 @@ export function MegaNav({ pad }: { pad: string }) {
 
         <div className="flex items-center gap-3 justify-self-end">
           <ThemeToggle className="hidden sm:grid" />
-          <Link href="/login" className="hidden px-2 text-[14px] font-semibold whitespace-nowrap text-ink sm:block">
-            Sign in
-          </Link>
-          <Link href="/signup" className="hidden h-10 shrink-0 items-center gap-1.5 rounded-full bg-ink px-5 text-[14px] font-semibold whitespace-nowrap text-paper transition hover:bg-forest hover:text-white sm:inline-flex">
-            Start free <ArrowRight className="size-4" />
-          </Link>
-          <button type="button" aria-label="Open menu" onClick={() => setMobile(true)} className="grid size-10 cursor-pointer place-items-center rounded-full bg-ink text-paper lg:hidden">
+          {session?.signedIn ? (
+            <Link href="/dashboard" title={session.name ? `Signed in as ${session.name}` : undefined} className="hidden h-10 shrink-0 items-center gap-2 rounded-full bg-ink px-5 text-[14px] font-semibold whitespace-nowrap text-paper transition hover:bg-forest hover:text-white sm:inline-flex xl:pl-1.5">
+              <span className="hidden size-7 place-items-center rounded-full bg-revive text-[11px] font-bold text-ink xl:grid">{initials(session.name)}</span>
+              Dashboard <ArrowRight className="size-4" />
+            </Link>
+          ) : (
+            <>
+              <Link href="/login" className="hidden px-2 text-[14px] font-semibold whitespace-nowrap text-ink sm:block">
+                Sign in
+              </Link>
+              <Link href="/signup" className="hidden h-10 shrink-0 items-center gap-1.5 rounded-full bg-ink px-5 text-[14px] font-semibold whitespace-nowrap text-paper transition hover:bg-forest hover:text-white sm:inline-flex">
+                Start free <ArrowRight className="size-4" />
+              </Link>
+            </>
+          )}
+          <button type="button" aria-label="Open menu" onClick={() => setMobile(true)} className="grid size-10 cursor-pointer place-items-center rounded-full bg-ink text-paper xl:hidden">
             <Menu className="size-5" />
           </button>
         </div>
@@ -279,7 +290,7 @@ export function MegaNav({ pad }: { pad: string }) {
           id={`mega-${active.id}`}
           onMouseEnter={() => openMenu(active.id)}
           onMouseLeave={scheduleClose}
-          className="absolute inset-x-0 top-[84px] hidden lg:block"
+          className="absolute inset-x-0 top-[84px] hidden xl:block"
           style={{ paddingInline: "inherit" }}
         >
           <div className={cn("mx-auto max-w-[1180px] animate-fade-up overflow-hidden rounded-[36px] border border-line bg-surface shadow-[0_40px_80px_-30px_rgba(19,21,15,.35)]")} key={active.id}>
@@ -340,9 +351,10 @@ function MenuLink({ item, onNavigate }: { item: Item; onNavigate: () => void }) 
 }
 
 function MobileMenu({ onClose }: { onClose: () => void }) {
+  const session = useSession();
   const [section, setSection] = useState<string | null>("product");
   return (
-    <div className="fixed inset-0 z-50 flex flex-col bg-paper text-ink lg:hidden">
+    <div className="fixed inset-0 z-50 flex flex-col bg-paper text-ink xl:hidden">
       <div className="flex h-20 items-center justify-between px-5">
         <Logo />
         <button type="button" aria-label="Close menu" onClick={onClose} className="grid size-10 cursor-pointer place-items-center rounded-full bg-ink text-paper">
@@ -385,14 +397,22 @@ function MobileMenu({ onClose }: { onClose: () => void }) {
       <div className="flex items-center justify-between border-t border-line px-5 pt-4 text-sm font-medium text-muted">
         Appearance <ThemeToggle />
       </div>
-      <div className="grid grid-cols-2 gap-3 border-t border-line p-5">
-        <Link href="/login" onClick={onClose} className="inline-flex h-12 items-center justify-center rounded-full border-2 border-ink font-semibold">
-          Sign in
-        </Link>
-        <Link href="/signup" onClick={onClose} className="inline-flex h-12 items-center justify-center rounded-full bg-ink font-semibold text-paper">
-          Start free
-        </Link>
-      </div>
+      {session?.signedIn ? (
+        <div className="border-t border-line p-5">
+          <Link href="/dashboard" onClick={onClose} className="inline-flex h-12 w-full items-center justify-center gap-2 rounded-full bg-ink font-semibold text-paper">
+            Open dashboard <ArrowRight className="size-4" />
+          </Link>
+        </div>
+      ) : (
+        <div className="grid grid-cols-2 gap-3 border-t border-line p-5">
+          <Link href="/login" onClick={onClose} className="inline-flex h-12 items-center justify-center rounded-full border-2 border-ink font-semibold">
+            Sign in
+          </Link>
+          <Link href="/signup" onClick={onClose} className="inline-flex h-12 items-center justify-center rounded-full bg-ink font-semibold text-paper">
+            Start free
+          </Link>
+        </div>
+      )}
     </div>
   );
 }

@@ -3,14 +3,20 @@
 import { Check, X } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { ErrorNote, PersonalEmailNotice } from "@/components/app/email-notice";
 import { Button, Field, Input, cn } from "@/components/ui";
 import { ApiError, api } from "@/lib/client";
+import { useSession } from "@/lib/use-session";
 import { checkBusinessEmail, domainsMatch } from "@retryhawk/core";
 
 export default function SignupPage() {
   const router = useRouter();
+  const session = useSession();
+  // Already signed in: go to the dashboard instead of creating another account.
+  useEffect(() => {
+    if (session?.signedIn) router.replace("/dashboard");
+  }, [session?.signedIn, router]);
   const [f, setF] = useState({ name: "", company: "", website: "", email: "", password: "" });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<{ message: string; reason?: string } | null>(null);

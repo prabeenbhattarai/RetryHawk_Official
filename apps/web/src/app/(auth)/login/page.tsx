@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { ErrorNote, PersonalEmailNotice } from "@/components/app/email-notice";
 import { Button, Field, Input } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/client";
@@ -21,7 +21,11 @@ function LoginPage() {
   const sp = useSearchParams();
   const next = sp.get("next");
   const safe = safeNext(next);
-  const { data: status } = useApi<{ googleEnabled: boolean }>("/api/auth/session");
+  const { data: status } = useApi<{ googleEnabled: boolean; signedIn: boolean }>("/api/auth/session");
+  // Already signed in: no need for the form.
+  useEffect(() => {
+    if (status?.signedIn) router.replace(safe);
+  }, [status?.signedIn, safe, router]);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
