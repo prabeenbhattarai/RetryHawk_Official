@@ -5,6 +5,8 @@ import { toMajor } from "@retryhawk/core";
 // whole flow can be tested without sending anything. SMS and WhatsApp use the
 // dev transport until Twilio is connected.
 
+import { isDryRun } from "./env";
+
 export type MessageKind = "message" | "card_update_link" | "auth_link" | "final";
 export type Channel = "email" | "sms" | "whatsapp";
 
@@ -82,12 +84,22 @@ export function renderShort(i: RenderInput) {
 
 export interface SendResult {
   ok: boolean;
-  transport: "resend" | "dev-log";
+  transport: "resend" | "dev-log" | "dry-run";
   providerMessageId?: string;
   error?: string;
 }
 
-export async function sendMessage(m: { channel: Channel; to: string; subject?: string; text: string; html?: string; fromName: string }): Promise<SendResult> {
+/**
+ * `toCustomer` marks messages to a merchant's customers (reminders, card-expiry notices).
+ * In dry run those are only logged, never delivered, so a merchant can watch RetryHawk
+ * work on real data without anyone being contacted. Account emails (sign-up codes) and
+ * test sends to the merchant themselves always go out.
+ */
+export async function sendMessage(m: { channel: Channel; to: string; subject?: string; text: string; html?: string; fromName: string; toCustomer?: boolean }): Promise<SendResult> {
+  if (m.toCustomer && isDryRun()) {
+    console.log(`[retryhawk:dry-run:${m.channel}] not sent to=${m.to}${m.subject ? ` subject="${m.subject}"` : ""}`);
+    return { ok: true, transport: "dry-run", providerMessageId: `dry_${Date.now().toString(36)}` };
+  }
   if (m.channel === "email" && process.env.RESEND_API_KEY) {
     const from = process.env.EMAIL_FROM ?? `${m.fromName} <onboarding@resend.dev>`;
     const res = await fetch("https://api.resend.com/emails", {

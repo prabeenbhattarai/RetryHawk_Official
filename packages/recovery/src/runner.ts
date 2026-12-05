@@ -255,7 +255,7 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
         const legacy = { kind, merchantName: brandName, customerName: p.customer.name, amountMinor: p.amountMinor, currency: p.currency, planName: p.planName, cardLast4: p.cardLast4, link: vars.updateLink };
         out = channel === "email" ? renderMessage(legacy) : { text: renderShort(legacy) };
       }
-      const res = await sendMessage({ channel, to, subject: out.subject, text: out.text, html: out.html, fromName: brandName });
+      const res = await sendMessage({ channel, to, subject: out.subject, text: out.text, html: out.html, fromName: brandName, toCustomer: true });
       await db.message.update({ where: { id: msg.id }, data: { status: res.ok ? "sent" : "failed", providerMessageId: res.providerMessageId, sentAt: res.ok ? now : null } });
       await finishJob("done");
       if (res.ok) await db.failedPayment.update({ where: { id: p.id }, data: { messagesSent: { increment: 1 } } });
@@ -263,7 +263,7 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
       await event({
         type: channel,
         title: res.ok ? `${label} sent by ${channel === "sms" ? "SMS" : channel === "whatsapp" ? "WhatsApp" : "email"}` : `${label} failed to send`,
-        detail: res.ok ? `To ${to} via ${res.transport === "dev-log" ? "the dev log (not delivered)" : "Resend"}` : res.error,
+        detail: res.ok ? `To ${to} via ${res.transport === "dry-run" ? "dry run (not delivered)" : res.transport === "dev-log" ? "the dev log (not delivered)" : "Resend"}` : res.error,
         result: res.ok ? "info" : "failed",
       });
       return res.ok ? `sent ${kind} by ${channel}` : `send failed: ${res.error}`;

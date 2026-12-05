@@ -201,7 +201,7 @@ export async function liveExpiringAct(id: string, action: "remind" | "updated"):
   const msg = tpl
     ? renderTemplate({ channel: "email", subject: tpl.subject ?? undefined, preheader: tpl.preheader ?? undefined, body: tpl.body }, vars, { primary: settings.branding.primary })
     : { subject: `Your card ending ${e.card.last4} expires soon`, text: `Hi ${e.customer.name},\n\nYour card ending ${e.card.last4} expires ${exp}. Update it here so your subscription keeps running: ${portal}\n\n${brandName}` };
-  const res = await sendMessage({ channel: "email", to: e.customer.email, subject: msg.subject, text: msg.text, html: "html" in msg ? msg.html : undefined, fromName: brandName });
+  const res = await sendMessage({ toCustomer: true, channel: "email", to: e.customer.email, subject: msg.subject, text: msg.text, html: "html" in msg ? msg.html : undefined, fromName: brandName });
   if (!res.ok) throw new HttpError(`The reminder couldn't be sent: ${res.error ?? "unknown error"}`, 502);
   await db.auditLog.create({ data: { merchantId: s.merchant.id, actor: s.user.name, action: "predunning.sent", entity: "subscription", entityId: id, meta: String(e.daysLeft) } });
   return { ...e, status: "reminded", remindersSent: [...e.remindersSent, e.daysLeft] };
