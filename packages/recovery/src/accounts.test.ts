@@ -94,6 +94,22 @@ describe("email sign-up", () => {
   });
 });
 
+describe("invites", () => {
+  it("an invited teammate who signs up joins that team and can't rename the company", async () => {
+    const owner = await signup();
+    await verifyEmail("sam@acme-analytics.io", owner.devCode!);
+    const merchant = await db.merchant.findFirstOrThrow({ where: { users: { some: { email: "sam@acme-analytics.io" } } } });
+    await db.user.create({ data: { merchantId: merchant.id, email: "ana@acme-analytics.io", name: "ana", role: "viewer" } });
+
+    const r = await signup({ email: "ana@acme-analytics.io", name: "Ana Ruiz", company: "Hijacked Inc" });
+    await verifyEmail("ana@acme-analytics.io", r.devCode!);
+    const ana = await db.user.findUniqueOrThrow({ where: { email: "ana@acme-analytics.io" }, include: { merchant: true } });
+    expect(ana.merchantId).toBe(merchant.id);
+    expect(ana.role).toBe("viewer");
+    expect(ana.merchant.name).toBe("Acme Analytics");
+  });
+});
+
 describe("password sign-in", () => {
   it("locks the account for 15 minutes after 5 wrong passwords", async () => {
     const r = await signup();

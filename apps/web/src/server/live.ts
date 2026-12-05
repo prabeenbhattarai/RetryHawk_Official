@@ -6,7 +6,7 @@ import { prisma, type Prisma } from "@retryhawk/db";
 import { approveReview, manualAction, previewNextDecision, rejectReview, runNextStep, type ManualAction } from "@retryhawk/recovery";
 import type { Card, Channel, Customer, DeclineCategory, FailedPayment, OverviewData, ReviewItem, ScheduledJob, TimelineEvent, WebhookEvent } from "@/lib/types";
 import { ingestStripeEvent } from "./ingest-stripe";
-import { SESSION_COOKIE, requireMerchant } from "./session";
+import { HttpError, SESSION_COOKIE, requireMerchant, requireWriter } from "./session";
 
 // Live data: the same API shapes as the demo store, read from Postgres and
 // acted on through @retryhawk/recovery. Chosen per browser with the rh-data cookie.
@@ -161,6 +161,7 @@ export async function livePayment(id: string) {
 type DashboardAction = ManualAction | { action: "card_updated" } | { action: "retry_now"; outcome?: string } | { action: "run_next"; outcome?: string };
 
 export async function liveAct(id: string, a: DashboardAction, actorName?: string) {
+  await requireWriter();
   const actor = actorName ?? (await requireMerchant()).user.name;
   if (!(await loadRow(id))) throw new Error("Payment not found");
   let message: string;
@@ -283,6 +284,7 @@ export async function liveReviews(status: string) {
 }
 
 export async function liveReviewAct(id: string, body: { action: "approve" | "reject"; alternative?: number; note?: string }) {
+  await requireWriter();
   const actor = (await requireMerchant()).user.name;
   const mid = await merchantId();
   const r = await prisma().review.findFirst({ where: { id, merchantId: mid } });
@@ -310,6 +312,7 @@ export async function liveWebhooks(): Promise<WebhookEvent[]> {
 }
 
 export async function liveReplay(id: string): Promise<WebhookEvent> {
+  await requireWriter();
   const mid = await merchantId();
   const w = await prisma().webhookEvent.findFirstOrThrow({ where: { id, merchantId: mid } });
   const r = await ingestStripeEvent(w.payload as unknown as Stripe.Event);
@@ -320,6 +323,10 @@ export async function liveReplay(id: string): Promise<WebhookEvent> {
 
 /** Feed a realistic Stripe event straight into the ingest pipeline (test mode only). */
 export async function liveSimulate(input: { declineCode: string; amount: number; currency: string; customerName?: string; email?: string }) {
+  await requireWriter();
+  if (process.env.STRIPE_SECRET_KEY?.trim().startsWith("sk_live_")) {
+    throw new HttpError("Simulation is turned off with live Stripe keys, so test data never mixes with real customers.", 403);
+  }
   const rand = () => Math.random().toString(36).slice(2, 10);
   const name = input.customerName || "Sam Taylor";
   const email = input.email || `${name.toLowerCase().replace(/[^a-z]+/g, ".")}@example.com`;
@@ -355,6 +362,8 @@ export async function liveSimulate(input: { declineCode: string; amount: number;
 
 /** Used by the simulator's "Run next step" in live mode. */
 export async function liveRunNext(id: string) {
+  await requireWriter();
+  if (!(await loadRow(id))) throw new HttpError("Payment not found", 404);
   const outcome = await runNextStep(id, { asOf: new Date() });
   return { message: humanize(outcome), payment: await livePayment(id) };
 }

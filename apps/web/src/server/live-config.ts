@@ -3,7 +3,7 @@ import { DEFAULT_SEQUENCE_STEPS, renderTemplate, type PlanStep, type ReviewPolic
 import { prisma, type Prisma } from "@retryhawk/db";
 import { appUrl, ensureDefaultTemplates, readPolicy, readSettings, sendMessage, type MerchantSettings } from "@retryhawk/recovery";
 import type { AuditLog, DeclineCategory, Sequence, SequenceStep, Settings, Template } from "@/lib/types";
-import { requireMerchant } from "./session";
+import { requireMerchant, requireWriter } from "./session";
 
 // Live (database) versions of the configuration screens: sequences,
 // templates, settings and the audit log. Same shapes as the demo store, so
@@ -89,6 +89,7 @@ function cleanSteps(steps: SequenceStep[]): PlanStep[] {
 }
 
 export async function liveSaveSequence(id: string, s: Sequence) {
+  await requireWriter();
   const m = await merchant();
   const existing = await prisma().sequence.findFirst({ where: { id, merchantId: m.id } });
   must(existing, "Sequence not found");
@@ -125,6 +126,7 @@ export async function liveSaveSequence(id: string, s: Sequence) {
 }
 
 export async function liveCreateSequence(name: string) {
+  await requireWriter();
   const m = await merchant();
   const s = await prisma().sequence.create({
     data: { merchantId: m.id, name: (name || "Untitled sequence").slice(0, 80), description: "Custom sequence", isDefault: false, active: false, appliesTo: ["SOFT"], endAction: "cancel", steps: json(DEFAULT_SEQUENCE_STEPS.slice(0, 2)) },
@@ -201,6 +203,7 @@ function cleanTemplate(t: Template) {
 }
 
 export async function liveSaveTemplate(key: string, t: Template) {
+  await requireWriter();
   const m = await merchant();
   const data = cleanTemplate(t);
   await prisma().template.update({ where: { merchantId_key: { merchantId: m.id, key } }, data });
@@ -209,6 +212,7 @@ export async function liveSaveTemplate(key: string, t: Template) {
 }
 
 export async function liveCreateTemplate(t: Template) {
+  await requireWriter();
   const m = await merchant();
   const data = cleanTemplate(t);
   const key = `tpl_custom_${Math.random().toString(36).slice(2, 8)}`;
@@ -219,6 +223,7 @@ export async function liveCreateTemplate(t: Template) {
 
 /** Send a template to the owner with sample data. Uses the real email transport if configured. */
 export async function liveTestTemplate(key: string, to: string) {
+  await requireWriter();
   const m = await merchant();
   const t = await prisma().template.findUnique({ where: { merchantId_key: { merchantId: m.id, key } } });
   must(t, "Template not found");
@@ -281,6 +286,7 @@ function cleanPolicy(p: ReviewPolicy): ReviewPolicy {
 }
 
 export async function liveUpdateSettings(patch: Partial<Settings>) {
+  const me = await requireWriter();
   const m = await merchant();
   const db = prisma();
   const current = readSettings(m);
@@ -318,16 +324,31 @@ export async function liveUpdateSettings(patch: Partial<Settings>) {
   }
   if (typeof patch.onboarded === "boolean") next.onboarded = patch.onboarded;
   if (patch.team) {
+    // Only the owner manages the team. Invites stay on the company's own email domain,
+    // so nobody can claim a stranger's address into their workspace.
+    const domain = me.user.email.split("@")[1]?.toLowerCase();
+    let teamChanged = false;
     for (const u of patch.team) {
-      const existing = await db.user.findFirst({ where: { merchantId: m.id, OR: [{ id: u.id }, { email: u.email }] } });
+      const email = String(u.email ?? "").trim().toLowerCase();
+      const role = u.role === "admin" ? "admin" : u.role === "viewer" ? "viewer" : null;
+      const existing = await db.user.findFirst({ where: { merchantId: m.id, OR: [{ id: String(u.id ?? "") }, { email }] } });
       if (existing) {
-        if (existing.role !== "owner" && u.role !== "owner" && existing.role !== u.role) await db.user.update({ where: { id: existing.id }, data: { role: u.role } });
+        if (existing.role === u.role) continue;
+        must(me.user.role === "owner", "Only the account owner can change roles.");
+        must(existing.id !== me.user.id, "You can't change your own role.");
+        must(existing.role !== "owner" && role !== null, "Roles can be admin or viewer.");
+        await db.user.update({ where: { id: existing.id }, data: { role: role! } });
+        teamChanged = true;
       } else {
-        must(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(u.email), "Enter a valid email for the invite.");
-        await db.user.create({ data: { merchantId: m.id, email: u.email.toLowerCase(), name: u.name || u.email.split("@")[0], role: u.role === "admin" ? "admin" : "viewer" } });
+        must(me.user.role === "owner", "Only the account owner can invite people.");
+        must(/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email), "Enter a valid email for the invite.");
+        must(email.endsWith(`@${domain}`), `Invites must use your company domain (@${domain}).`);
+        must(!(await db.user.findUnique({ where: { email } })), "That person already has a RetryHawk account.");
+        await db.user.create({ data: { merchantId: m.id, email, name: String(u.name || email.split("@")[0]).slice(0, 80), role: role === "admin" ? "admin" : "viewer" } });
+        teamChanged = true;
       }
     }
-    changed.push("team");
+    if (teamChanged) changed.push("team");
   }
   data.settings = json(next);
   await db.merchant.update({ where: { id: m.id }, data });

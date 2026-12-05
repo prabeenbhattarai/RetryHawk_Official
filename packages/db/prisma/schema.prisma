@@ -470,3 +470,13 @@ model MetricDaily {
 
   @@unique([merchantId, day])
 }
+
+/// Fixed-window request counters for abuse protection (sign-in, sign-up, codes, contact form).
+/// key looks like "login:ip:203.0.113.7" or "resend:email:sam@acme.io".
+model RateLimit {
+  key     String   @id
+  count   Int
+  resetAt DateTime @db.Timestamptz(3)
+
+  @@index([resetAt])
+}

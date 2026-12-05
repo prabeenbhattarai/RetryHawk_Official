@@ -6,6 +6,7 @@ import { Suspense, useState } from "react";
 import { ErrorNote, PersonalEmailNotice } from "@/components/app/email-notice";
 import { Button, Field, Input } from "@/components/ui";
 import { ApiError, api, useApi } from "@/lib/client";
+import { safeNext } from "@/lib/safe-next";
 
 export default function Page() {
   return (
@@ -19,12 +20,12 @@ function LoginPage() {
   const router = useRouter();
   const sp = useSearchParams();
   const next = sp.get("next");
-  const safeNext = next && next.startsWith("/") && !next.startsWith("//") ? next : "/dashboard";
+  const safe = safeNext(next);
   const { data: status } = useApi<{ googleEnabled: boolean }>("/api/auth/session");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<{ message: string; reason?: string } | null>(sp.get("error") ? { message: sp.get("error")!, reason: sp.get("reason") ?? undefined } : null);
+  const [error, setError] = useState<{ message: string; reason?: string } | null>(sp.get("error") ? { message: sp.get("error")!.slice(0, 200), reason: sp.get("reason") ?? undefined } : null);
 
   async function submit(e: React.FormEvent) {
     e.preventDefault();
@@ -32,7 +33,7 @@ function LoginPage() {
     setBusy(true);
     try {
       await api("/api/auth/login", { json: { email, password } });
-      router.push(safeNext);
+      router.push(safe);
       router.refresh();
     } catch (err) {
       setError({ message: (err as Error).message, reason: err instanceof ApiError ? err.reason : undefined });
@@ -45,7 +46,7 @@ function LoginPage() {
       <h1 className="font-display text-[44px] leading-none tracking-tight">Welcome back</h1>
       <p className="mt-2 text-sm text-muted">Sign in to see what RetryHawk recovered while you were away.</p>
 
-      <a href={`/api/auth/google/start${next ? `?next=${encodeURIComponent(safeNext)}` : ""}`} aria-disabled={status && !status.googleEnabled}>
+      <a href={`/api/auth/google/start${next ? `?next=${encodeURIComponent(safe)}` : ""}`} aria-disabled={status && !status.googleEnabled}>
         <Button variant="secondary" size="lg" className="mt-8 w-full" icon={<GoogleIcon />} disabled={!!status && !status.googleEnabled} type="button">
           Continue with Google Workspace
         </Button>

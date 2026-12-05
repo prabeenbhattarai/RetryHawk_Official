@@ -25,6 +25,20 @@ export async function requireMerchant() {
   return s;
 }
 
+/** Owners and admins change things; viewers can only look. */
+export async function requireWriter() {
+  const s = await requireMerchant();
+  if (s.user.role !== "owner" && s.user.role !== "admin") throw new HttpError("You have view-only access. Ask an owner or admin to make this change.", 403, "forbidden");
+  return s;
+}
+
+/** Only the owner manages the team and the billing connection. */
+export async function requireOwner() {
+  const s = await requireMerchant();
+  if (s.user.role !== "owner") throw new HttpError("Only the account owner can do this.", 403, "forbidden");
+  return s;
+}
+
 export async function setSessionCookies(token: string, maxAgeSeconds: number) {
   const jar = await cookies();
   const secure = process.env.NODE_ENV === "production";

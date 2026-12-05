@@ -63,6 +63,8 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
     db.merchant.findUnique({ where: { id: merchant.id }, select: { stripeChangedAt: true } }),
   ]);
   const usable = cached && cached.accountId === conn.externalAccountId;
+  // Refresh at most once a minute per company: each one reads thousands of Stripe records.
+  if (opts.refresh && usable && Date.now() - cached.computedAt.getTime() < 60_000) opts = { ...opts, refresh: false };
   // A webhook since the snapshot means Stripe has newer data than we do.
   const changedSince = !!(cached && m?.stripeChangedAt && m.stripeChangedAt > cached.computedAt);
   if (usable && !opts.refresh && !changedSince && Date.now() - cached.computedAt.getTime() < FRESH_MS) {

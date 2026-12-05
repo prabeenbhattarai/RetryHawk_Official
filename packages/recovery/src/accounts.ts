@@ -106,9 +106,13 @@ export async function signupWithPassword(input: { name: string; company: string;
   const passwordHash = await hashPassword(input.password);
   let userId: string;
   if (existing) {
-    // Unfinished sign-up: let them start again.
+    // Either an unfinished sign-up (the owner starting again) or someone a teammate invited.
+    // Only an owner's own unfinished sign-up may rename the company; an invite just sets
+    // the person's name and password and keeps them in the team that invited them.
     await db.user.update({ where: { id: existing.id }, data: { name: input.name.trim(), passwordHash } });
-    await db.merchant.update({ where: { id: existing.merchantId }, data: { name: input.company.trim(), website: input.website.trim() } });
+    if (existing.role === "owner") {
+      await db.merchant.update({ where: { id: existing.merchantId }, data: { name: input.company.trim(), website: input.website.trim() } });
+    }
     userId = existing.id;
   } else {
     const m = await provisionMerchant({ name: input.company.trim(), website: input.website.trim() });

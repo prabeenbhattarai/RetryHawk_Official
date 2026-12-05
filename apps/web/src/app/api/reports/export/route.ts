@@ -1,4 +1,5 @@
 import { db, toUsd } from "@/lib/mock/store";
+import { csvSafe } from "@/lib/csv";
 import { isLive } from "@/server/live";
 import { liveExportCsv } from "@/server/live-more";
 
@@ -11,7 +12,7 @@ export async function GET() {
       (toUsd(p.amount, p.currency) / 100).toFixed(2), p.declineCode, p.category, p.status, p.failedAt, p.recoveredAt ?? "", p.recoveredBy ?? "",
     ]),
   ];
-  return csvResponse(rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n"));
+  return csvResponse(rows.map((r) => r.map((c) => `"${csvSafe(c).replace(/"/g, '""')}"`).join(",")).join("\n"));
 }
 
 function csvResponse(csv: string) {

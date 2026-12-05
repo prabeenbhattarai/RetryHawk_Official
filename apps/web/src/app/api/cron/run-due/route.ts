@@ -1,4 +1,5 @@
-import { runDue } from "@retryhawk/recovery";
+import { timingSafeEqual } from "node:crypto";
+import { pruneRateLimits, runDue } from "@retryhawk/recovery";
 import { recordDailyMetrics } from "@/server/stripe-overview";
 
 // GET /api/cron/run-due
@@ -11,7 +12,9 @@ export const maxDuration = 60;
 
 export async function GET(req: Request) {
   const secret = process.env.CRON_SECRET;
-  if (secret && req.headers.get("authorization") !== `Bearer ${secret}`) {
+  const given = Buffer.from(req.headers.get("authorization") ?? "");
+  const expected = Buffer.from(`Bearer ${secret ?? ""}`);
+  if (secret && (given.length !== expected.length || !timingSafeEqual(given, expected))) {
     return Response.json({ error: "Unauthorized" }, { status: 401 });
   }
   if (!secret && process.env.NODE_ENV === "production") {
@@ -20,5 +23,6 @@ export async function GET(req: Request) {
   const summary = await runDue({ workerId: "cron" });
   // A few companies per run: each needs Stripe calls, and the cron runs every 5 minutes.
   const metrics = await recordDailyMetrics(3).catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+  await pruneRateLimits().catch(() => null);
   return Response.json({ ...summary, metrics });
 }

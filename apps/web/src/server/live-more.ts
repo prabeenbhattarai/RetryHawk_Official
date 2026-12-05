@@ -1,4 +1,5 @@
 import "server-only";
+import { csvSafe } from "@/lib/csv";
 import type Stripe from "stripe";
 import { chooseTemplate, renderTemplate } from "@retryhawk/core";
 import { prisma } from "@retryhawk/db";
@@ -7,7 +8,7 @@ import { buildReports } from "@/lib/reports";
 import { seedIntegrations } from "@/lib/mock/seed";
 import type { Card, ExpiringCard, Integration } from "@/lib/types";
 import { paymentInclude, toPayment, usdCents } from "./live";
-import { HttpError, requireMerchant } from "./session";
+import { HttpError, requireMerchant, requireWriter } from "./session";
 
 // Real-data versions of Reports, Integrations, Pre-dunning, search and CSV export,
 // all scoped to the signed-in user's company.
@@ -36,7 +37,7 @@ export async function liveExportCsv() {
       (usdCents(p.amount, p.currency) / 100).toFixed(2), p.declineCode, p.category, p.status, p.failedAt, p.recoveredAt ?? "", p.recoveredBy ?? "",
     ]),
   ];
-  return rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(",")).join("\n");
+  return rows.map((r) => r.map((c) => `"${csvSafe(c).replace(/"/g, '""')}"`).join(",")).join("\n");
 }
 
 /* ---------------------------------- Search ---------------------------------- */
@@ -93,7 +94,7 @@ export async function liveIntegrations(): Promise<Integration[]> {
 export async function liveIntegrationToggle(id: string, connect: boolean): Promise<Integration> {
   const s = await requireMerchant();
   if (id !== "stripe") throw new HttpError("This integration is on our roadmap. We'll email you when it ships.", 400);
-  if (!["owner", "admin"].includes(s.user.role)) throw new HttpError("Only owners and admins can change billing connections.", 403);
+  if (s.user.role !== "owner") throw new HttpError("Only the account owner can disconnect Stripe.", 403, "forbidden");
   if (connect) throw new HttpError("Use Connect Stripe to approve access on Stripe.", 400);
   await disconnectStripe(s.merchant.id).catch((e: Error) => {
     throw new HttpError(e.message, 400);
@@ -178,6 +179,7 @@ export async function liveExpiring(): Promise<ExpiringCard[]> {
 }
 
 export async function liveExpiringAct(id: string, action: "remind" | "updated"): Promise<ExpiringCard> {
+  await requireWriter();
   const s = await requireMerchant();
   const list = await liveExpiring();
   const e = list.find((x) => x.id === id);
