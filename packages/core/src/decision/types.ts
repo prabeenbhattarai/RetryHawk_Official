@@ -1,3 +1,4 @@
+import type { PaydayProfile } from "./payday-profile";
 import type { DeclineCategory } from "../declines";
 
 // Everything the decision engine needs to know, gathered before any action.
@@ -58,6 +59,8 @@ export interface DecisionContext {
   customer: {
     country: string;
     timezone: string;
+    /** Learned from this customer's own payment history; null until there's enough of it. */
+    paydayProfile?: PaydayProfile | null;
     ltvUsd: number;
     tenureMonths: number;
     priorFailures12m: number;

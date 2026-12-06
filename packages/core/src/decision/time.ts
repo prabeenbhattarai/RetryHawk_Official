@@ -120,14 +120,21 @@ export function paydayScore(y: number, m: number, d: number, country: string): n
  * Best local 9am (default) within the next `windowDays` for a retry.
  * Picks the highest payday score; ties go to the earliest date.
  */
-export function bestRetryTime(from: Date, tz: string, country: string, windowDays = 4, hour = 9): { at: Date; score: number } {
+export function bestRetryTime(
+  from: Date,
+  tz: string,
+  country: string,
+  windowDays = 4,
+  hour = 9,
+  score: (y: number, m: number, d: number) => number = (y, m, d) => paydayScore(y, m, d, country),
+): { at: Date; score: number } {
   let best: { at: Date; score: number } | null = null;
   for (let i = 0; i <= windowDays; i++) {
     const p = localParts(new Date(from.getTime() + i * DAY), tz);
     const at = zonedToUtc(p.y, p.m, p.d, hour, 0, tz);
     if (at.getTime() < from.getTime()) continue;
-    const score = paydayScore(p.y, p.m, p.d, country);
-    if (!best || score > best.score + 0.05) best = { at, score };
+    const s = score(p.y, p.m, p.d);
+    if (!best || s > best.score + 0.05) best = { at, score: s };
   }
   return best ?? { at: from, score: 0 };
 }

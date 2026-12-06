@@ -2,7 +2,7 @@ import "server-only";
 import type Stripe from "stripe";
 import { approxUsd, buildPlan, classifyDecline, decide, pickSequence, timezoneForCountry, type PlanStep, type StepKind } from "@retryhawk/core";
 import { prisma, type Connection, type Prisma } from "@retryhawk/db";
-import { decisionContextFrom, markConnectionRevoked, stripe as stripeClient, stripeAccountOpts } from "@retryhawk/recovery";
+import { decisionContextFrom, markConnectionRevoked, stripe as stripeClient, stripeAccountOpts, refreshPaydayProfile } from "@retryhawk/recovery";
 
 // Stripe webhook ingest.
 //
@@ -231,6 +231,10 @@ async function onInvoiceFailed(event: Stripe.Event, conn: Connection) {
     include: { jobs: { orderBy: { runAt: "asc" } }, customer: true },
   });
 
+  // Learn when this customer's money usually arrives (their Stripe history plus ours),
+  // before the first decision so it already uses it. Never blocks the webhook.
+  payment.customer.paydayProfile = ((await refreshPaydayProfile(customer.id).catch(() => null)) ?? null) as typeof payment.customer.paydayProfile;
+
   // Run the engine once on the first step, so the dashboard can show what
   // will happen and why. The worker decides again when the step is due.
   const first = payment.jobs[0];
@@ -275,6 +279,8 @@ async function onInvoicePaid(event: Stripe.Event, conn: Connection) {
     db.scheduledJob.updateMany({ where: { failedPaymentId: p.id, status: "scheduled" }, data: { status: "cancelled" } }),
     db.review.updateMany({ where: { failedPaymentId: p.id, status: "pending" }, data: { status: "expired", decidedAt: paidAt, decidedBy: "Engine", resolution: "Invoice was paid before review" } }),
   ]);
+  // A recovery is the best evidence of when this customer's money arrives: relearn now.
+  await refreshPaydayProfile(p.customerId, { force: true }).catch(() => null);
   return { status: "processed" as const, detail: `Recovered ${inv.id} via ${recoveredBy}`, paymentId: p.id };
 }
 

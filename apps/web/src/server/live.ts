@@ -1,7 +1,7 @@
 import "server-only";
 import { cookies } from "next/headers";
 import type Stripe from "stripe";
-import { approxUsd, classifyDecline, type Decision } from "@retryhawk/core";
+import { approxUsd, classifyDecline, type Decision, describePaydayProfile, type PaydayProfile } from "@retryhawk/core";
 import { prisma, type Prisma } from "@retryhawk/db";
 import { approveReview, manualAction, previewNextDecision, rejectReview, runNextStep, type ManualAction } from "@retryhawk/recovery";
 import type { Card, Channel, Customer, DeclineCategory, FailedPayment, OverviewData, ReviewItem, ScheduledJob, TimelineEvent, WebhookEvent } from "@/lib/types";
@@ -34,6 +34,11 @@ export const paymentInclude = {
 } satisfies Prisma.FailedPaymentInclude;
 type Row = Prisma.FailedPaymentGetPayload<{ include: typeof paymentInclude }>;
 
+function paydaySummary(p: PaydayProfile | null): Customer["payday"] {
+  if (!p) return null;
+  return { summary: describePaydayProfile(p), personal: p.weight >= 0.5, strong: p.strong, weak: p.weak };
+}
+
 function toCustomer(c: Row["customer"]): Customer {
   return {
     id: c.externalId,
@@ -49,6 +54,7 @@ function toCustomer(c: Row["customer"]): Customer {
     openDispute: c.openDispute,
     doNotContact: c.doNotContact,
     consent: { email: c.consentEmail, sms: c.consentSms, whatsapp: c.consentWhatsapp },
+    payday: paydaySummary(c.paydayProfile as PaydayProfile | null),
   };
 }
 

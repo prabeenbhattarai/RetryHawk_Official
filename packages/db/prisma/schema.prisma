@@ -187,6 +187,9 @@ model Customer {
   ltvMinor         Int      @default(0)
   tenureMonths     Int      @default(0)
   priorFailures12m Int      @default(0)
+  /// When this customer's money usually arrives, learned from their payment history
+  /// (PaydayProfile in @retryhawk/core). Null until there's enough history.
+  paydayProfile    Json?
   openDispute      Boolean  @default(false)
   doNotContact     Boolean  @default(false)
   consentEmail     Boolean  @default(true)

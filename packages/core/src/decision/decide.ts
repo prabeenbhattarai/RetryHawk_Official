@@ -1,6 +1,7 @@
 import { classifyDecline, type DeclineInfo } from "../declines";
 import { interpretAdvice, networkLimit, type AdviceResult } from "./network";
-import { bestRetryTime, localParts, nextAllowedTime, paydayScore, zonedToUtc } from "./time";
+import { bestRetryTime, localParts, nextAllowedTime, zonedToUtc } from "./time";
+import { blendedPaydayScore, describePaydayProfile } from "./payday-profile";
 import type { ActionKind, AgentMessage, AgentName, Alternative, Channel, Check, Decision, DecisionContext, RiskFactor } from "./types";
 
 // The recovery decision council.
@@ -266,15 +267,20 @@ export function decide(ctx: DecisionContext): Decision {
     }
     if (step.source === "sequence") {
       if (invoice.declineCode === "insufficient_funds" && step.smart !== false) {
+        // The customer's own history (when there's enough) blended with their country's pattern.
+        const profile = customer.paydayProfile ?? null;
+        const score = (y: number, m: number, d: number) => blendedPaydayScore(y, m, d, customer.country, profile).score;
+        const personal = !!profile && profile.weight >= 0.5;
+        const source = personal ? `this customer's payment history (${describePaydayProfile(profile!)})` : `common paydays in ${customer.country}`;
         const p = localParts(runAt, customer.timezone);
-        const current = paydayScore(p.y, p.m, p.d, customer.country);
-        const best = bestRetryTime(runAt, customer.timezone, customer.country, 4, RETRY_HOUR);
+        const current = score(p.y, p.m, p.d);
+        const best = bestRetryTime(runAt, customer.timezone, customer.country, 4, RETRY_HOUR, score);
         if (best.score >= current + 0.2 && best.at.getTime() > runAt.getTime() + 3_600_000) {
-          b.check("Timekeeper", "payday", "Timed for payday", "warn", `Moved to a likely payday (score ${best.score} vs ${current}).`);
-          b.say("Timekeeper", "proposal", `The money probably isn't there yet. ${describeLocal(best.at, customer.timezone)} looks like payday (${best.score} vs ${current} today).`);
+          b.check("Timekeeper", "payday", "Timed for payday", "warn", `Moved to a likely payday from ${source} (score ${best.score} vs ${current}).`);
+          b.say("Timekeeper", "proposal", `The money probably isn't there yet. Based on ${source}, ${describeLocal(best.at, customer.timezone)} looks better (${best.score} vs ${current} today).`);
           runAt = best.at;
         } else {
-          b.check("Timekeeper", "payday", "Timed for payday", "pass", `Payday score for this date is ${current}.`);
+          b.check("Timekeeper", "payday", "Timed for payday", "pass", `Payday score for this date is ${current}, from ${source}.`);
         }
       }
       let allowed = nextAllowedTime(runAt, customer.timezone, policy.quietStartHour, policy.quietEndHour);

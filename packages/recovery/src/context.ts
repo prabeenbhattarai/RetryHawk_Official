@@ -1,4 +1,4 @@
-import { approxUsd, timezoneForCountry, type DecisionContext, type StepKind } from "@retryhawk/core";
+import { approxUsd, timezoneForCountry, type DecisionContext, type StepKind, type PaydayProfile } from "@retryhawk/core";
 import type { Connection, Customer, FailedPayment, Merchant } from "@retryhawk/db";
 import { readPolicy, readSettings } from "./settings";
 
@@ -34,6 +34,7 @@ export function decisionContextFrom(
     customer: {
       country: c.country ?? m.country,
       timezone: c.timezone ?? timezoneForCountry(c.country, m.timezone),
+      paydayProfile: (c.paydayProfile as PaydayProfile | null) ?? null,
       ltvUsd: approxUsd(c.ltvMinor, p.currency),
       tenureMonths: c.tenureMonths,
       priorFailures12m: c.priorFailures12m,

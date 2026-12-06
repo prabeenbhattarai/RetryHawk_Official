@@ -354,6 +354,19 @@ export default function PaymentDetail() {
               <dd>{p.customer.timezone}</dd>
               <dt className="text-muted">Locale</dt>
               <dd>{p.customer.locale}</dd>
+              <dt className="text-muted">Payday pattern</dt>
+              <dd title={p.customer.payday ? `Learned from ${p.customer.payday.strong} payment${p.customer.payday.strong === 1 ? "" : "s"} that went through after a retry or by hand, and ${p.customer.payday.weak} that went through first time.` : undefined}>
+                {p.customer.payday ? (
+                  <>
+                    {p.customer.payday.summary.replace(/^usually has money/, "Usually has money")}
+                    <span className="block text-[11px] text-faint">
+                      {p.customer.payday.personal ? "Used for retry timing" : "Still learning, blended with the country pattern"} · {p.customer.payday.strong + p.customer.payday.weak} payments
+                    </span>
+                  </>
+                ) : (
+                  <span className="text-muted">Country pattern (not enough history yet)</span>
+                )}
+              </dd>
               <dt className="text-muted">Lifetime value</dt>
               <dd className="num font-medium">{usd(p.customer.ltv / 100)}</dd>
               <dt className="text-muted">Card on file</dt>

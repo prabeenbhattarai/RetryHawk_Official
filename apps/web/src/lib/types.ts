@@ -24,6 +24,8 @@ export interface Customer {
   openDispute?: boolean;
   doNotContact?: boolean;
   consent?: { email: boolean; sms: boolean; whatsapp: boolean };
+  /** When this customer's money usually arrives, learned from their payment history. */
+  payday?: { summary: string; personal: boolean; strong: number; weak: number } | null;
 }
 
 export interface Card {
