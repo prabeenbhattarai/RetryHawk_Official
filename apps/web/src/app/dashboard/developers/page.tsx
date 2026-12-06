@@ -1,29 +1,27 @@
 "use client";
 
-import { Check, Copy, Eye, KeyRound, Plus, RotateCw, Webhook } from "lucide-react";
+import { Eye, RotateCw, Webhook } from "lucide-react";
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { PageHeader } from "@/components/app/shell";
-import { Badge, Button, Card, CardHeader, Drawer, Field, Input, Modal, Segmented, Select, Skeleton, cn } from "@/components/ui";
+import { Badge, Button, Card, Drawer, Select, Skeleton, cn } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
 import { api, useApi } from "@/lib/client";
 import { ago, dateTime } from "@/lib/format";
-import type { Settings, WebhookEvent } from "@/lib/types";
+import type { WebhookEvent } from "@/lib/types";
 
 const STATUS_TONE = { processed: "green", failed: "red", duplicate: "neutral", queued: "amber", ignored: "neutral" } as const;
 
+// API keys and outgoing webhooks will return here once the public API and event
+// delivery exist; until then this page only shows what's real.
 export default function DevelopersPage() {
-  const [tab, setTab] = useState<"events" | "keys" | "outgoing">("events");
   return (
     <div className="mx-auto max-w-[1360px]">
       <PageHeader
         title="Developers"
-        subtitle="Inspect every webhook we receive, replay events, and manage API keys for the RetryHawk API."
-        actions={<Segmented size="md" value={tab} onChange={setTab} options={[{ value: "events", label: "Webhook events" }, { value: "keys", label: "API keys" }, { value: "outgoing", label: "Outgoing webhooks" }]} />}
+        subtitle="Every webhook Stripe sends RetryHawk for your connected account: what arrived, how it was handled, and the full event. Replay one if processing failed."
       />
-      {tab === "events" && <Events />}
-      {tab === "keys" && <Keys />}
-      {tab === "outgoing" && <Outgoing />}
+      <Events />
     </div>
   );
 }
@@ -153,122 +151,3 @@ const Info = ({ label, value, mono }: { label: string; value: string; mono?: boo
     <div className={cn("mt-1 truncate", mono && "font-mono text-[11px]")}>{value}</div>
   </div>
 );
-
-function Keys() {
-  const { data, setData } = useApi<Settings>("/api/settings");
-  const toast = useToast();
-  const [open, setOpen] = useState(false);
-  const [name, setName] = useState("");
-  const [created, setCreated] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
-
-  async function create() {
-    if (!data) return;
-    const secret = "rv_test_" + Array.from({ length: 28 }, () => "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789"[Math.floor(Math.random() * 56)]).join("");
-    const apiKeys = [...data.apiKeys, { id: "key_" + Date.now(), name: name || "Untitled key", prefix: secret.slice(0, 12), createdAt: new Date().toISOString(), mode: "test" as const }];
-    const r = await api<Settings>("/api/settings", { method: "PATCH", json: { apiKeys } });
-    setData(r);
-    setCreated(secret);
-  }
-  async function revoke(id: string) {
-    if (!data) return;
-    const r = await api<Settings>("/api/settings", { method: "PATCH", json: { apiKeys: data.apiKeys.filter((k) => k.id !== id) } });
-    setData(r);
-    toast({ kind: "success", title: "Key revoked" });
-  }
-
-  return (
-    <Card>
-      <CardHeader
-        title="API keys"
-        subtitle="Use these to call the RetryHawk API from your backend. Keys are shown once."
-        action={
-          <Button size="sm" icon={<Plus className="size-3.5" />} onClick={() => { setOpen(true); setCreated(null); setName(""); }}>
-            Create key
-          </Button>
-        }
-      />
-      <ul className="divide-y divide-line border-t border-line">
-        {data?.apiKeys.map((k) => (
-          <li key={k.id} className="flex items-center gap-4 px-5 py-3">
-            <span className="grid size-8 place-items-center rounded-lg bg-paper-2 text-muted">
-              <KeyRound className="size-4" />
-            </span>
-            <div className="flex-1">
-              <div className="flex items-center gap-2 text-[13px] font-medium">
-                {k.name} <Badge tone={k.mode === "live" ? "green" : "amber"}>{k.mode}</Badge>
-              </div>
-              <div className="font-mono text-[11px] text-muted">{k.prefix}••••••••••••</div>
-            </div>
-            <div className="text-right text-xs text-muted">
-              <div>Created {ago(k.createdAt)}</div>
-              <div>{k.lastUsed ? `Used ${ago(k.lastUsed)}` : "Never used"}</div>
-            </div>
-            <Button size="xs" variant="danger" onClick={() => revoke(k.id)}>
-              Revoke
-            </Button>
-          </li>
-        ))}
-      </ul>
-      <Modal
-        open={open}
-        onClose={() => setOpen(false)}
-        title={created ? "Copy your secret key" : "Create API key"}
-        subtitle={created ? "You won't be able to see it again." : "Test-mode keys only work against test data."}
-        footer={created ? <Button onClick={() => setOpen(false)}>Done</Button> : <><Button variant="ghost" onClick={() => setOpen(false)}>Cancel</Button><Button onClick={create}>Create</Button></>}
-      >
-        {created ? (
-          <div className="flex items-center gap-2 rounded-lg border border-line bg-paper px-3 py-2.5 font-mono text-xs">
-            <span className="flex-1 break-all">{created}</span>
-            <button className="cursor-pointer" onClick={() => { navigator.clipboard.writeText(created); setCopied(true); }}>
-              {copied ? <Check className="size-4 text-forest" /> : <Copy className="size-4 text-muted" />}
-            </button>
-          </div>
-        ) : (
-          <Field label="Name">
-            <Input autoFocus value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. Backend server" />
-          </Field>
-        )}
-      </Modal>
-    </Card>
-  );
-}
-
-function Outgoing() {
-  const toast = useToast();
-  const [url, setUrl] = useState("https://api.northwind.io/hooks/retryhawk");
-  const events = ["payment.failed", "payment.recovered", "payment.lost", "retry.attempted", "message.sent", "card.expiring", "sequence.completed"];
-  const [sel, setSel] = useState<Set<string>>(new Set(["payment.recovered", "payment.lost"]));
-  return (
-    <Card>
-      <CardHeader title="Outgoing webhooks" subtitle="Get notified in your own systems when recovery events happen. Signed with HMAC-SHA256." />
-      <div className="grid gap-6 px-5 pb-5 md:grid-cols-2">
-        <div className="space-y-4">
-          <Field label="Endpoint URL">
-            <Input value={url} onChange={(e) => setUrl(e.target.value)} />
-          </Field>
-          <Field label="Signing secret">
-            <Input readOnly value="whsec_••••••••••••••••Qx9" className="font-mono text-xs" />
-          </Field>
-          <div className="flex gap-2">
-            <Button onClick={() => toast({ kind: "success", title: "Endpoint saved" })}>Save endpoint</Button>
-            <Button variant="secondary" onClick={() => toast({ kind: "success", title: "Test event delivered", body: "200 OK in 182ms" })}>
-              Send test event
-            </Button>
-          </div>
-        </div>
-        <div>
-          <div className="mb-2 text-xs font-medium">Events to send</div>
-          <div className="space-y-1.5">
-            {events.map((e) => (
-              <label key={e} className="flex cursor-pointer items-center gap-2 rounded-lg px-2 py-1.5 hover:bg-paper">
-                <input type="checkbox" className="accent-forest" checked={sel.has(e)} onChange={() => setSel((s) => { const n = new Set(s); if (n.has(e)) n.delete(e); else n.add(e); return n; })} />
-                <span className="font-mono text-xs">{e}</span>
-              </label>
-            ))}
-          </div>
-        </div>
-      </div>
-    </Card>
-  );
-}
