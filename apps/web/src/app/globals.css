@@ -300,3 +300,11 @@ html { transition: background-color .25s ease; }
   --chart-1: #3aa36a;
   --chart-2: #7c74e8;
 }
+
+/* Practice-mode banner: on the near-black dark page a dark panel disappears, so it gets
+   a green-tinted surface, a lime border and a soft glow to stand apart. */
+.dark .practice-banner {
+  background: linear-gradient(135deg, #1f2d14 0%, #17210f 60%, #141b0e 100%);
+  border: 1px solid rgba(198, 241, 107, 0.4);
+  box-shadow: 0 0 0 1px rgba(198, 241, 107, 0.06), 0 18px 48px -20px rgba(198, 241, 107, 0.35);
+}

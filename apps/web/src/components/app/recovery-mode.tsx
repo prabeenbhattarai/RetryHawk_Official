@@ -49,7 +49,7 @@ export function PracticeBanner() {
 
   return (
     <>
-      <div className="dots-dark relative mb-5 overflow-hidden rounded-2xl bg-night text-white shadow-pop">
+      <div className="practice-banner dots-dark relative mb-5 overflow-hidden rounded-2xl bg-night text-white shadow-pop">
         <div className="pointer-events-none absolute -top-16 -right-10 size-48 rounded-full bg-revive/15 blur-3xl" />
         <div className="relative flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
           <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-revive/15 text-revive">
