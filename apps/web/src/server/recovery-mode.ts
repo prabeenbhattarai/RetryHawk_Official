@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@retryhawk/db";
-import { envFlag, isDryRun } from "@retryhawk/recovery";
+import { envFlag, fetchAccountName, isDryRun } from "@retryhawk/recovery";
 import { HttpError, requireMerchant, requireOwner } from "./session";
 import { accountScope } from "./scope";
 
@@ -21,6 +21,8 @@ export type RecoveryMode = {
   emailReady: boolean;
   keyMode: "test" | "live" | null;
   planned: number;
+  /** The connected Stripe account, so it's clear whose data is on screen. */
+  account: { id: string; name: string | null; livemode: boolean } | null;
 };
 
 function serverReason() {
@@ -32,6 +34,13 @@ function serverReason() {
 export async function recoveryMode(): Promise<RecoveryMode> {
   const s = await requireMerchant();
   const db = prisma();
+  const sc = await accountScope();
+  let conn = sc.connection;
+  // Connections made before names were stored get theirs once, on first view.
+  if (conn && !conn.displayName) {
+    const name = await fetchAccountName(conn.externalAccountId);
+    if (name) conn = await db.connection.update({ where: { id: conn.id }, data: { displayName: name } });
+  }
   const [m, connected, planned] = await Promise.all([
     db.merchant.findUniqueOrThrow({ where: { id: s.merchant.id }, select: { dryRun: true, liveSince: true } }),
     db.connection.count({ where: { merchantId: s.merchant.id, status: "active" } }),
@@ -48,6 +57,7 @@ export async function recoveryMode(): Promise<RecoveryMode> {
     emailReady: !!process.env.RESEND_API_KEY?.trim(),
     keyMode: key.startsWith("sk_live_") ? "live" : key ? "test" : null,
     planned,
+    account: conn ? { id: conn.externalAccountId, name: conn.displayName, livemode: conn.livemode } : null,
   };
 }
 

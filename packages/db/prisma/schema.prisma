@@ -87,6 +87,9 @@ model Merchant {
   dryRun       Boolean  @default(true)
   /// When the owner last switched to live recovery.
   liveSince    DateTime?
+  /// How many recovery steps the engine runs for this company per hour, highest
+  /// priority first. Keeps engine cost predictable; plans can raise it.
+  stepsPerHour Int      @default(5)
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 
@@ -153,6 +156,8 @@ model Connection {
   provider               Provider
   /// e.g. Stripe account id acct_123. Unique per provider.
   externalAccountId      String
+  /// The account's name as Stripe shows it (dashboard display name or business name).
+  displayName            String?
   /// Encrypted at rest (envelope encryption) once OAuth lands.
   accessTokenEnc         String?
   refreshTokenEnc        String?
@@ -295,11 +300,14 @@ model ScheduledJob {
   /// Worker lease so two workers never run the same job
   lockedBy         String?
   lockedUntil      DateTime?
+  /// When the step actually ran (counts towards the company's hourly limit).
+  doneAt           DateTime?
   createdAt        DateTime  @default(now())
 
   failedPayment FailedPayment @relation(fields: [failedPaymentId], references: [id], onDelete: Cascade)
 
   @@index([status, runAt])
+  @@index([doneAt])
   @@index([failedPaymentId])
 }
 

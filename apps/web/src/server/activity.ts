@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@retryhawk/db";
+import { byPriority, nextFreeSlotAt, stepsUsedThisHour } from "@retryhawk/recovery";
 import { recoveryMode } from "./recovery-mode";
 import { accountScope } from "./scope";
 import { usdCents } from "./live";
@@ -37,6 +38,17 @@ export async function liveActivity() {
   ]);
 
   const who = (c: { name: string | null; email: string | null; externalId: string }) => c.name ?? c.email ?? c.externalId;
+
+  // Hourly allowance and queue order: due work runs highest expected recovery first.
+  const [limitRow, used, freeAt] = await Promise.all([
+    db.merchant.findUnique({ where: { id: merchant.id }, select: { stepsPerHour: true } }),
+    stepsUsedThisHour(merchant.id, now),
+    nextFreeSlotAt(merchant.id, now),
+  ]);
+  const perHour = limitRow?.stepsPerHour ?? 5;
+  const remaining = Math.max(0, perHour - used);
+  const duePayments = [...new Map(upNext.filter((j) => j.runAt <= now).map((j) => [j.failedPaymentId, j.failedPayment])).values()].sort(byPriority);
+  const rank = new Map(duePayments.map((p, i) => [p.id, i + 1]));
   const next = new Date(Math.ceil(now.getTime() / (CRON_MINUTES * 60_000)) * CRON_MINUTES * 60_000);
 
   return {
@@ -49,6 +61,7 @@ export async function liveActivity() {
       everyMinutes: CRON_MINUTES,
     },
     counts: { inRecovery, scheduled, dueNow, waiting: waiting.length, doneToday },
+    allowance: { perHour, used, remaining, nextFreeAt: remaining > 0 ? null : (freeAt?.toISOString() ?? null) },
     running: running.map((p) => ({ paymentId: p.id, customer: who(p.customer), amount: p.amountMinor, currency: p.currency, usd: usdCents(p.amountMinor, p.currency) })),
     upNext: upNext.map((j) => ({
       id: j.id,
@@ -63,6 +76,9 @@ export async function liveActivity() {
       smart: j.smart,
       due: j.runAt <= now,
       deferrals: j.deferrals,
+      // Place in the queue among due work, and whether it fits this hour's allowance.
+      queue: j.runAt <= now ? rank.get(j.failedPaymentId) ?? null : null,
+      fitsThisHour: j.runAt <= now ? (rank.get(j.failedPaymentId) ?? Infinity) <= remaining : null,
     })),
     waiting: waiting.map((r) => ({
       id: r.id,

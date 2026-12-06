@@ -6,6 +6,7 @@ import { decisionContextFrom } from "./context";
 import { updateLinkFor } from "./links";
 import { renderMessage, renderShort, sendMessage, type Channel, type MessageKind } from "./messaging";
 import { applyEndAction, payInvoice } from "./stripe-actions";
+import { byPriority, stepsUsedThisHour } from "./priority";
 import { readPolicy, readSettings } from "./settings";
 
 // The recovery runner.
@@ -53,6 +54,10 @@ export async function runDue(opts: { asOf?: Date; limit?: number; workerId?: str
 
 /**
  * Lease invoices that have work: a due step, or no steps left (time to end).
+ *
+ * Each company gets a limited number of steps per hour (Merchant.stepsPerHour), and
+ * when more is due than fits, the most valuable work goes first (see priority.ts).
+ * The rest stays due and is picked up in later runs, still in priority order.
  * FOR UPDATE SKIP LOCKED means two workers never get the same invoice.
  */
 async function claimDue(workerId: string, asOf: Date, limit: number): Promise<string[]> {
@@ -61,36 +66,55 @@ async function claimDue(workerId: string, asOf: Date, limit: number): Promise<st
   // leak in, or leases would look expired and two workers could share an invoice.
   const asOfIso = asOf.toISOString();
   const leaseSeconds = LEASE_MS / 1000;
+  const candidates = await prisma().$queryRaw<{ id: string; merchantId: string; amountMinor: number; currency: string; declineCategory: string; failedAt: Date; stepsPerHour: number }[]>`
+    SELECT f.id, f."merchantId", f."amountMinor", f.currency, f."declineCategory"::text AS "declineCategory", f."failedAt", m."stepsPerHour"
+    FROM "FailedPayment" f
+    JOIN "Merchant" m ON m.id = f."merchantId"
+    WHERE f.status = 'active'
+      -- Nothing runs for an account that's been disconnected (here or from Stripe),
+      -- and only the payment's own account counts: another connected account never runs it.
+      AND EXISTS (SELECT 1 FROM "Connection" c WHERE c."merchantId" = f."merchantId" AND c.provider = f.provider AND c."externalAccountId" = f."accountId" AND c.status = 'active')
+      -- Nor for a company still in practice mode: steps are planned, not run, until the owner starts recovery.
+      AND m."dryRun" = false
+      AND (f."lockedUntil" IS NULL OR f."lockedUntil" < (now() AT TIME ZONE 'UTC'))
+      AND NOT EXISTS (SELECT 1 FROM "Review" r WHERE r."failedPaymentId" = f.id AND r.status = 'pending')
+      AND (
+        EXISTS (
+          SELECT 1 FROM "ScheduledJob" j
+          WHERE j."failedPaymentId" = f.id AND j.status = 'scheduled'
+            AND j."runAt" <= (${asOfIso}::timestamptz AT TIME ZONE 'UTC')
+        )
+        OR (
+          NOT EXISTS (SELECT 1 FROM "ScheduledJob" j WHERE j."failedPaymentId" = f.id AND j.status = 'scheduled')
+          AND (f."nextDecisionAt" IS NULL OR f."nextDecisionAt" <= (${asOfIso}::timestamptz AT TIME ZONE 'UTC'))
+        )
+      )
+    LIMIT 2000`;
+
+  // Per company: what's left of this hour's allowance, filled highest priority first.
+  const byMerchant = new Map<string, typeof candidates>();
+  for (const c of candidates) byMerchant.set(c.merchantId, [...(byMerchant.get(c.merchantId) ?? []), c]);
+  const chosen: string[] = [];
+  for (const [merchantId, list] of byMerchant) {
+    const allowed = Math.max(0, (list[0]?.stepsPerHour ?? 5) - (await stepsUsedThisHour(merchantId)));
+    list.sort((a, b) => byPriority({ ...a, failedAt: new Date(a.failedAt) }, { ...b, failedAt: new Date(b.failedAt) }));
+    chosen.push(...list.slice(0, allowed).map((c) => c.id));
+  }
+  if (!chosen.length) return [];
+
   const rows = await prisma().$queryRaw<{ id: string }[]>`
     UPDATE "FailedPayment"
     SET "lockedBy" = ${workerId}, "lockedUntil" = (now() AT TIME ZONE 'UTC') + make_interval(secs => ${leaseSeconds})
     WHERE id IN (
       SELECT f.id FROM "FailedPayment" f
-      WHERE f.status = 'active'
-        -- Nothing runs for an account that's been disconnected (here or from Stripe).
-        -- (the payment's own account: another connected account never runs it)
-        AND EXISTS (SELECT 1 FROM "Connection" c WHERE c."merchantId" = f."merchantId" AND c.provider = f.provider AND c."externalAccountId" = f."accountId" AND c.status = 'active')
-        -- Nor for a company still in practice mode: steps are planned, not run, until the owner starts recovery.
-        AND EXISTS (SELECT 1 FROM "Merchant" m WHERE m.id = f."merchantId" AND m."dryRun" = false)
+      WHERE f.id = ANY(${chosen.slice(0, limit)}::text[])
         AND (f."lockedUntil" IS NULL OR f."lockedUntil" < (now() AT TIME ZONE 'UTC'))
-        AND NOT EXISTS (SELECT 1 FROM "Review" r WHERE r."failedPaymentId" = f.id AND r.status = 'pending')
-        AND (
-          EXISTS (
-            SELECT 1 FROM "ScheduledJob" j
-            WHERE j."failedPaymentId" = f.id AND j.status = 'scheduled'
-              AND j."runAt" <= (${asOfIso}::timestamptz AT TIME ZONE 'UTC')
-          )
-          OR (
-            NOT EXISTS (SELECT 1 FROM "ScheduledJob" j WHERE j."failedPaymentId" = f.id AND j.status = 'scheduled')
-            AND (f."nextDecisionAt" IS NULL OR f."nextDecisionAt" <= (${asOfIso}::timestamptz AT TIME ZONE 'UTC'))
-          )
-        )
-      ORDER BY f."failedAt"
-      LIMIT ${limit}
       FOR UPDATE SKIP LOCKED
     )
     RETURNING id`;
-  return rows.map((r) => r.id);
+  // Keep priority order for running them.
+  const leased = new Set(rows.map((r) => r.id));
+  return chosen.filter((id) => leased.has(id));
 }
 
 async function loadPayment(id: string) {
@@ -177,7 +201,7 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
   const { now, actor } = ctx;
   const event = (data: { type: string; title: string; detail?: string; result?: string }) =>
     db.paymentEvent.create({ data: { failedPaymentId: p.id, at: now, actor, ...data } });
-  const finishJob = (status: "done" | "cancelled") => (job ? db.scheduledJob.update({ where: { id: job.id }, data: { status, attempts: { increment: 1 } } }) : null);
+  const finishJob = (status: "done" | "cancelled") => (job ? db.scheduledJob.update({ where: { id: job.id }, data: { status, attempts: { increment: 1 }, doneAt: status === "done" ? new Date() : null } }) : null);
   const cancelRest = () => db.scheduledJob.updateMany({ where: { failedPaymentId: p.id, status: "scheduled" }, data: { status: "cancelled" } });
   // Always the account this payment came from.
   const accountId = p.accountId;

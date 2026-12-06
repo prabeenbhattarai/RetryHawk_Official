@@ -2,6 +2,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { DEFAULT_POLICY, DEFAULT_SEQUENCE_STEPS, buildPlan, classifyDecline } from "@retryhawk/core";
 import { prisma } from "@retryhawk/db";
 import { approveReview, expireReviews, manualAction, rejectReview, runDue, runNextStep } from "./runner";
+import { byPriority } from "./priority";
 import { ensureDefaultTemplates } from "./settings";
 import { signPaymentLink, verifyPaymentLink } from "./links";
 import { renderMessage } from "./messaging";
@@ -14,7 +15,7 @@ const db = prisma();
 
 async function reset() {
   await db.$executeRawUnsafe(`TRUNCATE "Merchant" CASCADE`);
-  await db.merchant.create({ data: { id: MERCHANT, name: "Test Co", reviewPolicy: { ...DEFAULT_POLICY }, dryRun: false } });
+  await db.merchant.create({ data: { id: MERCHANT, name: "Test Co", reviewPolicy: { ...DEFAULT_POLICY }, dryRun: false, stepsPerHour: 1000 } });
   await db.connection.create({ data: { merchantId: MERCHANT, provider: "stripe", externalAccountId: "self" } });
   await ensureDefaultTemplates(MERCHANT);
   await db.sequence.create({ data: { id: "seq_test", merchantId: MERCHANT, name: "Smart recovery", isDefault: true, appliesTo: ["SOFT", "UNKNOWN", "HARD", "FRAUD", "AUTH_REQUIRED"], endAction: "cancel", steps: DEFAULT_SEQUENCE_STEPS as unknown as object[] } });
@@ -256,5 +257,46 @@ describe("separate Stripe accounts", () => {
     await db.connection.updateMany({ where: { merchantId: MERCHANT, externalAccountId: "self" }, data: { status: "active" } });
     const again = await runDue({ asOf: FAR, simulate: true });
     expect(again.results.find((r) => r.paymentId === p.id)).toBeDefined();
+  });
+});
+
+describe("hourly limit and priority", () => {
+  beforeEach(reset);
+
+  it("runs at most stepsPerHour steps an hour, most valuable first, and the rest later", async () => {
+    await db.merchant.update({ where: { id: MERCHANT }, data: { stepsPerHour: 3 } });
+    // amount and decline type decide the order: expected recovery = amount × likelihood
+    const big = await failed({ amount: 50000, code: "insufficient_funds" }); // $500 × 0.6
+    const auth = await failed({ amount: 30000, code: "authentication_required" }); // $300 × 0.7
+    const mid = await failed({ amount: 20000, code: "insufficient_funds" }); // $200 × 0.6
+    const small = await failed({ amount: 1000, code: "insufficient_funds" }); // $10 × 0.6
+    const stolen = await failed({ amount: 90000, code: "stolen_card" }); // $900 × 0.05
+    const FAR = new Date(big.failedAt.getTime() + 60 * 86_400_000);
+
+    const first = await runDue({ asOf: FAR, simulate: true });
+    expect(first.results.map((r) => r.paymentId)).toEqual([big.id, auth.id, mid.id]);
+
+    // Same hour: the allowance is used up, nothing else runs.
+    expect((await runDue({ asOf: FAR, simulate: true })).claimed).toBe(0);
+
+    // An hour later the slots are free again and the next in line go.
+    await db.scheduledJob.updateMany({ where: { doneAt: { not: null } }, data: { doneAt: new Date(Date.now() - 61 * 60_000) } });
+    const next = await runDue({ asOf: FAR, simulate: true });
+    expect(next.claimed).toBe(3);
+    expect(next.results[0]?.paymentId).toBe(big.id); // still the most valuable, with steps left
+    expect([stolen.id, small.id]).not.toContain(next.results[0]?.paymentId);
+  });
+
+  it("ranks by expected recovery, then oldest first", () => {
+    const at = (d: number) => new Date(Date.UTC(2026, 11, d));
+    const items = [
+      { id: "small", amountMinor: 1000, currency: "USD", declineCategory: "SOFT", failedAt: at(1) },
+      { id: "stolen", amountMinor: 90000, currency: "USD", declineCategory: "FRAUD", failedAt: at(1) },
+      { id: "auth", amountMinor: 30000, currency: "USD", declineCategory: "AUTH_REQUIRED", failedAt: at(1) },
+      { id: "big", amountMinor: 50000, currency: "USD", declineCategory: "SOFT", failedAt: at(1) },
+      { id: "big-newer", amountMinor: 50000, currency: "USD", declineCategory: "SOFT", failedAt: at(3) },
+      { id: "yen", amountMinor: 50000, currency: "JPY", declineCategory: "SOFT", failedAt: at(1) }, // ¥50,000 ≈ $330
+    ];
+    expect([...items].sort(byPriority).map((i) => i.id)).toEqual(["big", "big-newer", "auth", "yen", "stolen", "small"]);
   });
 });

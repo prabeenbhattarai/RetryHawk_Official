@@ -15,8 +15,9 @@ type Activity = {
   mode: RecoveryMode;
   engine: { working: boolean; nextCheckAt: string; lastActionAt: string | null; everyMinutes: number };
   counts: { inRecovery: number; scheduled: number; dueNow: number; waiting: number; doneToday: number };
+  allowance: { perHour: number; used: number; remaining: number; nextFreeAt: string | null };
   running: { paymentId: string; customer: string; amount: number; currency: string }[];
-  upNext: { id: string; paymentId: string; customer: string; email: string | null; amount: number; currency: string; type: StepType; label: string; runAt: string; smart: boolean; due: boolean; deferrals: number }[];
+  upNext: { id: string; paymentId: string; customer: string; email: string | null; amount: number; currency: string; type: StepType; label: string; runAt: string; smart: boolean; due: boolean; deferrals: number; queue: number | null; fitsThisHour: boolean | null }[];
   waiting: { id: string; paymentId: string; customer: string; amount: number; currency: string; summary: string; risk: number; expiresAt: string }[];
   recent: { id: string; paymentId: string; customer: string; at: string; type: string; title: string; detail: string | null; result: string | null; actor: string | null }[];
 };
@@ -55,7 +56,7 @@ export default function ActivityPage() {
   const practice = data?.mode.practice;
   const groups = data
     ? [
-        { title: practice ? "Would run now" : "Due now", items: data.upNext.filter((j) => j.due) },
+        { title: practice ? "Would run now (in priority order)" : "Due now, in priority order", items: data.upNext.filter((j) => j.due).sort((a, b) => (a.queue ?? 999) - (b.queue ?? 999)) },
         { title: "Next 24 hours", items: data.upNext.filter((j) => !j.due && new Date(j.runAt).getTime() - now < 86_400_000) },
         { title: "Later", items: data.upNext.filter((j) => new Date(j.runAt).getTime() - now >= 86_400_000) },
       ].filter((g) => g.items.length)
@@ -85,7 +86,7 @@ export default function ActivityPage() {
             <Count label="Steps planned" value={data.counts.scheduled} hint="retries and reminders" />
             <Count label={practice ? "Would run now" : "Due now"} value={data.counts.dueNow} hint={practice ? "paused in practice mode" : "on the next check"} tone={data.counts.dueNow ? "amber" : undefined} />
             <Count label="Waiting for you" value={data.counts.waiting} hint="owner reviews" tone={data.counts.waiting ? "amber" : undefined} href="/dashboard/reviews" />
-            <Count label="Done today" value={data.counts.doneToday} hint="retries, messages, recoveries" />
+            <Count label="This hour" value={data.allowance.used} hint={`of ${data.allowance.perHour} steps used${data.allowance.nextFreeAt ? ` · next slot ${when(data.allowance.nextFreeAt, now)}` : ""}`} tone={data.allowance.remaining === 0 ? "amber" : undefined} />
           </div>
 
           <div className="mt-4 grid gap-4 xl:grid-cols-[minmax(0,1.25fr)_minmax(0,1fr)]">
@@ -110,7 +111,7 @@ export default function ActivityPage() {
                 <SectionTitle
                   icon={<CalendarClock className="size-4 text-ink-2" />}
                   title={practice ? "What it will do (paused until you start recovery)" : "Up next"}
-                  sub={`${data.counts.scheduled} planned step${data.counts.scheduled === 1 ? "" : "s"}${data.upNext.length < data.counts.scheduled ? `, showing the next ${data.upNext.length}` : ""}`}
+                  sub={`${data.counts.scheduled} planned step${data.counts.scheduled === 1 ? "" : "s"}${data.upNext.length < data.counts.scheduled ? `, showing the next ${data.upNext.length}` : ""}. Up to ${data.allowance.perHour} run each hour, highest expected recovery first; the rest wait their turn.`}
                 />
                 {groups.length === 0 ? (
                   <Empty text={data.mode.connected ? "Nothing planned. New failed payments show up here as soon as Stripe reports them." : "Connect Stripe to see the recovery plan."} />
@@ -122,6 +123,9 @@ export default function ActivityPage() {
                         {g.items.map((j) => (
                           <li key={j.id}>
                             <Link href={`/dashboard/payments/${j.paymentId}`} className="flex items-center gap-3 px-3 py-2.5 transition hover:bg-paper-2/60">
+                              {j.queue !== null && (
+                                <span title="Place in the queue: highest expected recovery first" className="num w-7 shrink-0 text-center text-[12px] font-semibold text-faint">#{j.queue}</span>
+                              )}
                               <span className={cn("grid size-8 shrink-0 place-items-center rounded-lg [&_svg]:size-4", STEP_COLOR[j.type] ?? "bg-paper-2 text-ink-2", practice && "opacity-60")}>{STEP_ICON[j.type]}</span>
                               <span className="min-w-0 flex-1">
                                 <span className="block truncate text-[13px] font-medium text-ink">
@@ -134,7 +138,7 @@ export default function ActivityPage() {
                                   {j.deferrals > 0 && ` · moved ${j.deferrals}×`}
                                 </span>
                               </span>
-                              <span className={cn("shrink-0 text-right text-[12px] font-medium whitespace-nowrap", j.due ? (practice ? "text-[#8a5a0c]" : "text-forest") : "text-ink-2")}>{practice && j.due ? "paused" : when(j.runAt, now)}</span>
+                              <span className={cn("shrink-0 text-right text-[12px] font-medium whitespace-nowrap", j.due ? (practice ? "text-[#8a5a0c]" : "text-forest") : "text-ink-2")}>{practice && j.due ? "paused" : j.due && j.fitsThisHour === false ? "waits for a free slot" : j.due ? "next check" : when(j.runAt, now)}</span>
                             </Link>
                           </li>
                         ))}

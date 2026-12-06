@@ -56,10 +56,11 @@ export async function completeConnect(merchantId: string, code: string) {
   if (taken && taken.merchantId !== merchantId && taken.status === "active") {
     throw new ConnectError("This Stripe account is already connected to another RetryHawk workspace.");
   }
+  const displayName = await fetchAccountName(accountId);
   const connection = await db.connection.upsert({
     where: { provider_externalAccountId: { provider: "stripe", externalAccountId: accountId } },
-    update: { merchantId, status: "active", livemode: !!token.livemode, scopes: token.scope ?? null, connectedAt: new Date() },
-    create: { merchantId, provider: "stripe", externalAccountId: accountId, status: "active", livemode: !!token.livemode, scopes: token.scope ?? null },
+    update: { merchantId, status: "active", livemode: !!token.livemode, scopes: token.scope ?? null, connectedAt: new Date(), ...(displayName ? { displayName } : {}) },
+    create: { merchantId, provider: "stripe", externalAccountId: accountId, status: "active", livemode: !!token.livemode, scopes: token.scope ?? null, displayName },
   });
   // One billing account at a time: any other Stripe account this company had connected
   // is replaced (and RetryHawk's access to it revoked), so their data never mixes.
@@ -96,4 +97,16 @@ export async function disconnectStripe(merchantId: string) {
 /** Called when the merchant removes RetryHawk from their Stripe dashboard. */
 export async function markConnectionRevoked(accountId: string) {
   await prisma().connection.updateMany({ where: { provider: "stripe", externalAccountId: accountId }, data: { status: "revoked" } });
+}
+
+/** The account's name as Stripe shows it: dashboard display name, business name, or email. */
+export async function fetchAccountName(accountId: string): Promise<string | null> {
+  const s = stripe();
+  if (!s) return null;
+  try {
+    const a = accountId === "self" ? await s.accounts.retrieveCurrent() : await s.accounts.retrieve(accountId);
+    return a.settings?.dashboard?.display_name || a.business_profile?.name || a.email || null;
+  } catch {
+    return null;
+  }
 }

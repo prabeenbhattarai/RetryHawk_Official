@@ -20,6 +20,7 @@ export type RecoveryMode = {
   emailReady: boolean;
   keyMode: "test" | "live" | null;
   planned: number;
+  account: { id: string; name: string | null; livemode: boolean } | null;
 };
 
 export function useRecoveryMode() {
