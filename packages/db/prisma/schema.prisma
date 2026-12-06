@@ -71,7 +71,19 @@ model Merchant {
   country      String   @default("AU")
   currency     String   @default("USD")
   timezone     String   @default("Australia/Sydney")
-  plan         String   @default("starter")
+  /// RetryHawk plan: free | starter | growth | scale (PLANS in @retryhawk/core).
+  plan         String   @default("free")
+  /// Billing on RetryHawk's own Stripe account.
+  billingCustomerId  String?
+  subscriptionId     String?
+  /// Stripe subscription status: trialing | active | past_due | canceled | ...
+  subscriptionStatus String?
+  currentPeriodEnd   DateTime?
+  trialEndsAt        DateTime?
+  /// Credits left to spend on recovery work. Ledger in CreditEntry.
+  creditBalance      Int      @default(0)
+  /// What's left of the "no fee on the first $100 recovered" waiver, in USD cents.
+  feeWaiverLeftCents Int      @default(10000)
   website      String?
   retryMode    String   @default("own") // "own" | "messaging_only"
   /// Owner review thresholds (ReviewPolicy in @retryhawk/core)
@@ -103,6 +115,8 @@ model Merchant {
   auditLogs      AuditLog[]
   templates      Template[]
   stripeSnapshot StripeSnapshot?
+  creditEntries  CreditEntry[]
+  successFees    SuccessFee[]
   metricsDaily   MetricDaily[]
 }
 
@@ -504,4 +518,45 @@ model RateLimit {
   resetAt DateTime @db.Timestamptz(3)
 
   @@index([resetAt])
+}
+
+/// Every change to a company's credits: monthly grants, top-ups, work done, expiry.
+model CreditEntry {
+  id              String   @id @default(cuid())
+  merchantId      String
+  at              DateTime @default(now())
+  /// Positive adds credits, negative spends them.
+  delta           Int
+  balanceAfter    Int
+  /// plan_grant | trial_grant | topup | rollover_expired | adjustment | retry | email | sms | whatsapp | decision | review | payday
+  reason          String
+  failedPaymentId String?
+  note            String?
+  merchant        Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, at])
+}
+
+/// RetryHawk's fee on one payment it recovered, with the full calculation.
+model SuccessFee {
+  id              String   @id @default(cuid())
+  merchantId      String
+  failedPaymentId String   @unique
+  recoveredAt     DateTime
+  amountMinor     Int
+  currency        String
+  /// The recovered amount in USD cents (fees are charged in USD).
+  usdCents        Int
+  feePct          Float
+  /// Part of the amount covered by the first-$100 waiver, USD cents.
+  waivedCents     Int
+  feeCents        Int
+  plan            String
+  recoveredBy     String
+  /// pending | billed | waived | not_billed (no billing account)
+  status          String
+  stripeInvoiceItemId String?
+  merchant        Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
+
+  @@index([merchantId, recoveredAt])
 }

@@ -1,7 +1,7 @@
 "use client";
 
 import {
-  Activity, BarChart3, Loader2, Bell, BookOpen, CalendarClock, ChevronsUpDown, CreditCard, FileClock, FlaskConical, LayoutGrid, LogOut,
+  Activity, BarChart3, Loader2, Receipt, ExternalLink, Bell, BookOpen, CalendarClock, ChevronsUpDown, CreditCard, FileClock, FlaskConical, LayoutGrid, LogOut,
   Mail, Menu, Plug, Route, Search, Settings, ShieldCheck, Sparkles, Terminal, Wallet, Zap,
 } from "lucide-react";
 import Link, { useLinkStatus } from "next/link";
@@ -48,6 +48,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { href: "/dashboard/audit", label: "Audit log", icon: <FileClock /> },
       { href: "/dashboard/settings", label: "Settings", icon: <Settings /> },
       { href: "/dashboard/billing", label: "Plan & billing", icon: <Wallet /> },
+      { href: "/dashboard/balance", label: "Balance summary", icon: <Receipt /> },
     ],
   },
 ];
@@ -164,6 +165,14 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
               })}
             </div>
           ))}
+          <div className="mt-4">
+            <div className="mb-1 px-2.5 text-[10px] font-semibold tracking-[0.14em] text-white/35 uppercase">Help</div>
+            <a href="/docs" target="_blank" rel="noopener" className="group flex items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-[13px] text-white/60 transition hover:bg-white/[.05] hover:text-white [&_svg]:size-4">
+              <BookOpen className="text-white/45 group-hover:text-white/80" />
+              <span className="flex-1">Docs</span>
+              <ExternalLink className="!size-3 text-white/35" />
+            </a>
+          </div>
         </nav>
         <div className="border-t border-white/10 p-3">
           <div className="mb-2 rounded-xl bg-gradient-to-br from-forest to-[#16442c] p-3.5">

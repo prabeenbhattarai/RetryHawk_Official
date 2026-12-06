@@ -21,6 +21,9 @@ export type RecoveryMode = {
   keyMode: "test" | "live" | null;
   planned: number;
   account: { id: string; name: string | null; livemode: boolean } | null;
+  plan: string;
+  planActive: boolean;
+  credits: number;
 };
 
 export function useRecoveryMode() {
@@ -45,6 +48,19 @@ export function PracticeBanner() {
       </div>
     );
   }
+  if (!data.practice && data.planActive && data.credits <= 0) {
+    return (
+      <div className="mb-5 flex flex-wrap items-center gap-3 rounded-2xl border border-ember/30 bg-ember-soft px-5 py-4 text-[13px] text-[#9b2c1b]">
+        <AlertTriangle className="size-5 shrink-0" />
+        <span className="min-w-[240px] flex-1">
+          <b>Out of credits: recovery is paused.</b> Planned steps are waiting, nothing is lost. Add credits or move to a bigger plan to continue.
+        </span>
+        <Link href="/dashboard/billing">
+          <Button size="sm">Add credits</Button>
+        </Link>
+      </div>
+    );
+  }
   if (!data.practice) return null;
 
   return (
@@ -59,7 +75,8 @@ export function PracticeBanner() {
             <div className="text-[15px] font-semibold text-white">
               You&apos;re in practice mode <span className="ml-1 rounded-full bg-revive/15 px-2 py-0.5 align-middle text-[10px] font-bold tracking-wide text-revive uppercase">Dry run</span>
             </div>
-            RetryHawk has loaded your Stripe data and planned {data.planned ? <b className="text-white">{data.planned} recovery steps</b> : "recovery"}, but it isn&apos;t working yet: no cards are charged and no customers are contacted. Start recovery when you&apos;re happy with the plan.
+            RetryHawk has loaded your Stripe data and planned {data.planned ? <b className="text-white">{data.planned} recovery steps</b> : "recovery"}, but it isn&apos;t working yet: no cards are charged and no customers are contacted.{" "}
+            {data.planActive ? "Start recovery when you're happy with the plan." : "Everything so far is free. Choose a plan to start recovering."}
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link href="/dashboard/activity">
@@ -67,7 +84,13 @@ export function PracticeBanner() {
                 See what it will do
               </Button>
             </Link>
-            {data.canSwitch ? (
+            {!data.planActive ? (
+              <Link href="/dashboard/billing">
+                <Button variant="revive" size="sm" icon={<Play className="size-3.5" />}>
+                  Choose a plan
+                </Button>
+              </Link>
+            ) : data.canSwitch ? (
               <Button variant="revive" size="sm" icon={<Play className="size-3.5" />} onClick={() => setConfirm(true)}>
                 Start recovering
               </Button>
@@ -149,6 +172,15 @@ export function RecoveryModeControl() {
   const [confirm, setConfirm] = useState(false);
   const toast = useToast();
   if (!data?.connected || !data.canSwitch) return null;
+  if (data.practice && !data.planActive) {
+    return (
+      <Link href="/dashboard/billing">
+        <Button size="sm" icon={<Play className="size-3.5" />}>
+          Choose a plan to start
+        </Button>
+      </Link>
+    );
+  }
   if (data.practice) {
     return (
       <>

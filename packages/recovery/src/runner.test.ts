@@ -15,7 +15,7 @@ const db = prisma();
 
 async function reset() {
   await db.$executeRawUnsafe(`TRUNCATE "Merchant" CASCADE`);
-  await db.merchant.create({ data: { id: MERCHANT, name: "Test Co", reviewPolicy: { ...DEFAULT_POLICY }, dryRun: false, stepsPerHour: 1000 } });
+  await db.merchant.create({ data: { id: MERCHANT, name: "Test Co", reviewPolicy: { ...DEFAULT_POLICY }, dryRun: false, stepsPerHour: 1000, plan: "scale", subscriptionStatus: "active", creditBalance: 100000 } });
   await db.connection.create({ data: { merchantId: MERCHANT, provider: "stripe", externalAccountId: "self" } });
   await ensureDefaultTemplates(MERCHANT);
   await db.sequence.create({ data: { id: "seq_test", merchantId: MERCHANT, name: "Smart recovery", isDefault: true, appliesTo: ["SOFT", "UNKNOWN", "HARD", "FRAUD", "AUTH_REQUIRED"], endAction: "cancel", steps: DEFAULT_SEQUENCE_STEPS as unknown as object[] } });

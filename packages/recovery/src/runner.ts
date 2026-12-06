@@ -7,6 +7,8 @@ import { updateLinkFor } from "./links";
 import { renderMessage, renderShort, sendMessage, type Channel, type MessageKind } from "./messaging";
 import { applyEndAction, payInvoice } from "./stripe-actions";
 import { byPriority, stepsUsedThisHour } from "./priority";
+import { assertCanSpend, chargeCredits } from "./credits";
+import { recordSuccessFee } from "./fees";
 import { readPolicy, readSettings } from "./settings";
 
 // The recovery runner.
@@ -76,6 +78,9 @@ async function claimDue(workerId: string, asOf: Date, limit: number): Promise<st
       AND EXISTS (SELECT 1 FROM "Connection" c WHERE c."merchantId" = f."merchantId" AND c.provider = f.provider AND c."externalAccountId" = f."accountId" AND c.status = 'active')
       -- Nor for a company still in practice mode: steps are planned, not run, until the owner starts recovery.
       AND m."dryRun" = false
+      -- Recovery runs on a paid plan (or trial) with credits left.
+      AND m."subscriptionStatus" IN ('active', 'trialing')
+      AND m."creditBalance" > 0
       AND (f."lockedUntil" IS NULL OR f."lockedUntil" < (now() AT TIME ZONE 'UTC'))
       AND NOT EXISTS (SELECT 1 FROM "Review" r WHERE r."failedPaymentId" = f.id AND r.status = 'pending')
       AND (
@@ -172,14 +177,20 @@ export async function runNextStep(paymentId: string, opts: { asOf?: Date; onlyIf
   await logDecision(p.id, d, at);
   if (d.requiresApproval) {
     await createReview(p, d, job, at);
+    await chargeCredits(p.merchant, "review", p.id, d.approveLabel);
     return `review requested: ${d.approveLabel}`;
   }
+  // A decision that changes the plan (reschedule, skip, switch channel) is real thinking.
+  if (!proceedsAsPlanned(d) && d.action !== "stop") await chargeCredits(p.merchant, "decision", p.id, d.summary.slice(0, 120));
   return applyDecision(p, d, job, { actor: "Engine", now: at });
 }
 
+function proceedsAsPlanned(d: Decision) {
+  return (d.action === "retry" && d.proposed.kind === "retry") || (d.action === "message" && !["retry", "end"].includes(d.proposed.kind));
+}
+
 async function logDecision(paymentId: string, d: Decision, at: Date) {
-  const proceeds = (d.action === "retry" && d.proposed.kind === "retry") || (d.action === "message" && !["retry", "end"].includes(d.proposed.kind));
-  if (proceeds && !d.requiresApproval) return;
+  if (proceedsAsPlanned(d) && !d.requiresApproval) return;
   const titles: Record<Decision["action"], string> = {
     retry: "Retry approved by engine", message: "Reminder approved by engine", card_update_link: "Switched to a card update link", auth_link: "Switched to an authentication link",
     defer: "Rescheduled", skip_step: "Step skipped", hold: "Payment held", end_sequence: "Recovery ending", stop: "Nothing to do",
@@ -241,6 +252,7 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
       const attemptNo = p.attempts + 1;
       const key = `rh_${p.id}_${job?.id ?? "manual"}_${attemptNo}`;
       const r = await payInvoice(accountId, p.externalInvoiceId, key, { dryRun: p.merchant.dryRun });
+      if (!r.dryRun) await chargeCredits(p.merchant, "retry", p.id);
       await db.retryAttempt.create({ data: { failedPaymentId: p.id, idempotencyKey: `${key}_${now.getTime()}`, succeeded: r.ok, declineCode: r.ok ? null : r.declineCode, networkAdvice: r.ok ? null : r.networkAdvice } });
       await finishJob("done");
       if (r.ok) {
@@ -248,6 +260,7 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
         await db.failedPayment.update({ where: { id: p.id }, data: { attempts: attemptNo, status: "recovered", recoveredAt: now, recoveredAmountMinor: p.amountMinor, recoveredBy: "retry" } });
         await event({ type: "recovered", title: `Retry #${attemptNo} succeeded`, detail: r.alreadyPaid ? "Invoice was already paid" : `invoices.pay with idempotency key ${key}`, result: "success" });
         await audit(p.merchantId, actor, "retry.succeeded", p.id, key);
+        await recordSuccessFee(p.id).catch((e) => console.error("[success fee]", p.id, e));
         return "recovered by retry";
       }
       const realDecline = r.declineCode !== "dry_run";
@@ -294,6 +307,7 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
       await db.message.update({ where: { id: msg.id }, data: { status: res.ok ? "sent" : "failed", providerMessageId: res.providerMessageId, sentAt: res.ok ? now : null } });
       await finishJob("done");
       if (res.ok) await db.failedPayment.update({ where: { id: p.id }, data: { messagesSent: { increment: 1 } } });
+      if (res.ok && res.transport !== "dry-run") await chargeCredits(p.merchant, channel, p.id);
       const label = kind === "card_update_link" ? "Card update link" : kind === "auth_link" ? "Authentication link" : kind === "final" ? "Final notice" : "Reminder";
       await event({
         type: channel,
@@ -398,6 +412,7 @@ export async function manualAction(paymentId: string, a: ManualAction, actor: st
   if ((a.action === "retry_now" || a.action === "send_reminder" || a.action === "run_next") && !(await connected(p))) {
     throw new Error("Stripe is disconnected for this account. Reconnect it to retry or send reminders.");
   }
+  if (a.action === "retry_now" || a.action === "send_reminder" || a.action === "run_next") await assertCanSpend(p.merchant);
   switch (a.action) {
     case "retry_now": {
       if (!open) throw new Error("This payment is not in recovery.");

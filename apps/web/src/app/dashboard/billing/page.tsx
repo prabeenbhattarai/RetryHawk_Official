@@ -1,174 +1,239 @@
 "use client";
 
-import { Check, Download, Sparkles } from "lucide-react";
-import { useState } from "react";
+import { ArrowRight, Check, Coins, CreditCard, Gift, Receipt, ShieldCheck, Sparkles, Zap } from "lucide-react";
+import Link from "next/link";
+import { useEffect, useState } from "react";
+import { CREDIT_COST, CREDIT_LABEL, FEE_WAIVER_USD_CENTS, PAID_PLANS, PLANS, TOP_UP, TRIAL, type CreditReason, type PlanId } from "@retryhawk/core";
 import { PageHeader } from "@/components/app/shell";
-import { Badge, Button, Card, CardBrand, CardHeader, Modal, Segmented, cn } from "@/components/ui";
+import { Badge, Button, Card, Skeleton, cn } from "@/components/ui";
 import { useToast } from "@/components/ui/toast";
-import { api, notifyChange, useApi } from "@/lib/client";
-import { usd } from "@/lib/format";
-import type { OverviewData, Settings } from "@/lib/types";
+import { api, useApi } from "@/lib/client";
 
-type PlanId = Settings["merchant"]["plan"];
-const PLANS: { id: PlanId | "enterprise"; name: string; price: number | null; tagline: string; mrr: string; features: string[] }[] = [
-  { id: "starter", name: "Starter", price: 29, tagline: "For early SaaS", mrr: "< $10k MRR", features: ["1 provider connection", "Email dunning", "Pre-dunning", "Recovery dashboard"] },
-  { id: "growth", name: "Growth", price: 79, tagline: "Most popular", mrr: "$10k to $50k MRR", features: ["Everything in Starter", "SMS & WhatsApp", "A/B tests", "Slack alerts", "Multi-language"] },
-  { id: "scale", name: "Scale", price: 199, tagline: "For scaling teams", mrr: "$50k to $250k MRR", features: ["Everything in Growth", "Multiple connections", "In-app SDK", "CRM integrations", "Priority support"] },
-  { id: "performance", name: "Performance", price: null, tagline: "Pay on results", mrr: "Any size", features: ["12% of recovered revenue", "All Growth features", "No flat fee", "Cancel anytime"] },
-  { id: "enterprise", name: "Enterprise", price: null, tagline: "Custom", mrr: "$250k+ MRR", features: ["SSO / SAML", "SLA & DPA", "Data residency", "Dedicated CSM"] },
-];
+type Billing = {
+  plan: PlanId;
+  status: string | null;
+  active: boolean;
+  trialEndsAt: string | null;
+  renewsAt: string | null;
+  credits: number;
+  usedThisMonth: number;
+  waiverLeftCents: number;
+  canManage: boolean;
+  billingReady: boolean;
+  hasCustomer: boolean;
+};
+
+const usd = (cents: number) => `$${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: cents % 100 ? 2 : 0, maximumFractionDigits: 2 })}`;
+const date = (iso: string) => new Date(iso).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" });
 
 export default function BillingPage() {
-  const { data, setData } = useApi<Settings>("/api/settings");
-  const { data: ov } = useApi<OverviewData>("/api/overview?range=30d");
+  const { data } = useApi<Billing>("/api/billing");
   const toast = useToast();
-  const [cycle, setCycle] = useState<"monthly" | "annual">("monthly");
-  const [target, setTarget] = useState<(typeof PLANS)[number] | null>(null);
-  const [busy, setBusy] = useState(false);
-  const current = data?.merchant.plan ?? "growth";
-  const cur = PLANS.find((p) => p.id === current)!;
-  const recovered = (ov?.kpis.recovered ?? 0) / 100;
-  const cost = current === "performance" ? recovered * 0.12 : cur.price ?? 0;
 
-  async function change() {
-    if (!target || !data) return;
-    if (target.id === "enterprise") {
-      toast({ kind: "success", title: "Our team will reach out within one business day" });
-      setTarget(null);
-      return;
+  useEffect(() => {
+    const q = new URLSearchParams(window.location.search);
+    if (q.get("checkout") === "success") toast({ kind: "success", title: "You're subscribed", body: "Your plan is active. Go to Live activity and start recovering." });
+    if (q.get("topup") === "success") toast({ kind: "success", title: `${TOP_UP.credits} credits added` });
+    if (q.get("changed")) toast({ kind: "success", title: `Switched to ${PLANS[q.get("changed") as PlanId]?.name ?? "your new plan"}` });
+    if (q.size) window.history.replaceState(null, "", window.location.pathname);
+  }, [toast]);
+
+  async function go(path: string, json: object = {}) {
+    try {
+      const r = await api<{ url: string }>(path, { json });
+      window.location.href = r.url;
+      await new Promise(() => {}); // keep the button spinning while the browser leaves
+    } catch (e) {
+      toast({ kind: "error", title: (e as Error).message });
     }
-    setBusy(true);
-    const r = await api<Settings>("/api/settings", { method: "PATCH", json: { merchant: { ...data.merchant, plan: target.id } } });
-    setData(r);
-    setBusy(false);
-    setTarget(null);
-    notifyChange();
-    toast({ kind: "success", title: `Switched to ${target.name}`, body: "Prorated on your next invoice." });
   }
 
+  if (!data) return <Skeleton className="mx-auto h-[520px] max-w-[1200px] rounded-2xl" />;
+  const plan = PLANS[data.plan] ?? PLANS.free;
+  const monthly = plan.credits || 1;
+  const usedPct = Math.min(100, Math.round((data.usedThisMonth / monthly) * 100));
+  const firstTime = !data.trialEndsAt && !data.hasCustomer;
+
   return (
-    <div className="mx-auto max-w-[1300px]">
-      <PageHeader title="Plan & billing" subtitle="Simple pricing that pays for itself. Billed via Stripe in USD, EUR, GBP, AUD or INR." />
+    <div className="mx-auto max-w-[1200px]">
+      <PageHeader
+        eyebrow="Billing"
+        title="Plan & billing"
+        subtitle="Connecting Stripe, planning and analytics are free. A plan lets RetryHawk actually recover payments: it includes monthly credits, and a small fee applies only to payments RetryHawk recovers."
+        actions={
+          <Link href="/dashboard/balance">
+            <Button variant="secondary" size="sm" icon={<Receipt className="size-3.5" />}>
+              Balance summary
+            </Button>
+          </Link>
+        }
+      />
 
-      <div className="grid gap-4 lg:grid-cols-[1.3fr_1fr]">
-        <Card className="dots-dark overflow-hidden bg-night text-white">
-          <div className="p-6">
-            <div className="flex items-center gap-2 text-xs text-white/60">
-              Current plan <Badge tone="lime">{cur.name}</Badge>
-            </div>
-            <div className="mt-3 flex items-end gap-6">
-              <div>
-                <div className="font-display text-[54px] leading-none">{current === "performance" ? "12%" : `$${cur.price}`}</div>
-                <div className="mt-1 text-xs text-white/50">{current === "performance" ? "of recovered revenue" : "per month · renews Jan 2"}</div>
-              </div>
-              <div className="mb-1 h-12 w-px bg-white/10" />
-              <div>
-                <div className="flex items-center gap-1.5 text-xs text-revive">
-                  <Sparkles className="size-3" /> Return on plan · 30 days
-                </div>
-                <div className="font-display text-[40px] leading-none text-revive">{cost ? Math.round(recovered / cost) : 0}×</div>
-                <div className="mt-1 text-xs text-white/50">
-                  {usd(recovered)} recovered for {usd(cost)}
-                </div>
-              </div>
-            </div>
-          </div>
-          <div className="grid grid-cols-3 border-t border-white/10 text-center text-xs">
-            {[
-              ["Connections", "1 / 1"],
-              ["SMS this month", "212 / 1,000"],
-              ["Team seats", `${data?.team.length ?? 3} / 5`],
-            ].map(([l, v]) => (
-              <div key={l} className="border-r border-white/10 py-3 last:border-0">
-                <div className="font-semibold num">{v}</div>
-                <div className="text-white/45">{l}</div>
-              </div>
-            ))}
-          </div>
-        </Card>
+      {!data.billingReady && <p className="mb-4 rounded-xl bg-amber-soft px-4 py-3 text-[13px] text-[#8a5a0c]">Billing isn&apos;t set up on this server yet (STRIPE_SECRET_KEY), so plans can&apos;t be bought here.</p>}
 
-        <Card>
-          <CardHeader title="Payment method & invoices" />
-          <div className="px-5 pb-2">
-            <div className="flex items-center justify-between rounded-xl border border-line p-3">
-              <CardBrand brand="visa" last4="4242" />
-              <span className="text-xs text-muted">Expires 08/28</span>
-              <Button size="xs" variant="secondary" onClick={() => toast({ kind: "info", title: "Opens Stripe Billing Portal in production" })}>
-                Update
+      {/* Current plan */}
+      <div className="dots-dark relative overflow-hidden rounded-2xl bg-night p-6 text-white shadow-pop">
+        <div className="pointer-events-none absolute -top-20 -right-16 size-72 rounded-full bg-revive/10 blur-3xl" />
+        <div className="relative grid gap-6 lg:grid-cols-[1.2fr_1fr_1fr]">
+          <div>
+            <div className="text-xs text-white/55">Current plan</div>
+            <div className="mt-1 flex items-center gap-2">
+              <span className="font-display text-[40px] leading-none">{plan.name}</span>
+              {data.status === "trialing" && <span className="rounded-full bg-revive/15 px-2 py-0.5 text-[10px] font-bold tracking-wide text-revive uppercase">Trial</span>}
+              {data.status === "past_due" && <span className="rounded-full bg-ember/20 px-2 py-0.5 text-[10px] font-bold text-[#ff9e8b] uppercase">Payment due</span>}
+            </div>
+            <div className="mt-2 text-[13px] text-white/65">
+              {data.plan === "free"
+                ? "Recovery isn't running. Choose a plan below to start."
+                : data.status === "trialing" && data.trialEndsAt
+                  ? `Free trial until ${date(data.trialEndsAt)}, then ${usd(plan.priceCents)}/month.`
+                  : data.renewsAt
+                    ? `${usd(plan.priceCents)}/month · renews ${date(data.renewsAt)}`
+                    : `${usd(plan.priceCents)}/month`}
+            </div>
+            {data.canManage && data.hasCustomer && (
+              <Button variant="dark" size="sm" className="mt-4" icon={<CreditCard className="size-3.5" />} onClick={() => go("/api/billing/portal")}>
+                Cards, invoices & cancel
               </Button>
+            )}
+          </div>
+
+          <div>
+            <div className="flex items-center gap-1.5 text-xs text-white/55">
+              <Coins className="size-3.5 text-revive" /> Credits left
+            </div>
+            <div className="font-display mt-1 text-[40px] leading-none num">{data.credits.toLocaleString()}</div>
+            {plan.credits > 0 && (
+              <>
+                <div className="mt-3 h-1.5 overflow-hidden rounded-full bg-white/10">
+                  <div className="h-full rounded-full bg-revive" style={{ width: `${usedPct}%` }} />
+                </div>
+                <div className="mt-1.5 text-[11px] text-white/55">
+                  {data.usedThisMonth.toLocaleString()} used this month of {plan.credits.toLocaleString()} included
+                </div>
+              </>
+            )}
+            {data.active && data.canManage && (
+              <Button variant="revive" size="sm" className="mt-3" icon={<Zap className="size-3.5" />} onClick={() => go("/api/billing/topup")}>
+                Buy {TOP_UP.credits} credits · {usd(TOP_UP.priceCents)}
+              </Button>
+            )}
+          </div>
+
+          <div>
+            <div className="flex items-center gap-1.5 text-xs text-white/55">
+              <Gift className="size-3.5 text-revive" /> Fee-free allowance
+            </div>
+            <div className="font-display mt-1 text-[40px] leading-none num">{usd(data.waiverLeftCents)}</div>
+            <div className="mt-2 text-[12px] text-white/60">
+              left of the first {usd(FEE_WAIVER_USD_CENTS)} recovered. After that, {plan.feePct || PLANS.starter.feePct}% of each payment RetryHawk recovers
+              {data.plan === "free" ? " on Starter (less on bigger plans)" : ""}.
             </div>
           </div>
-          <ul className="divide-y divide-line px-5 pb-3">
-            {["Dec 2", "Nov 2", "Oct 2", "Sep 2"].map((d, i) => (
-              <li key={d} className="flex items-center gap-3 py-2.5 text-[13px]">
-                <span className="flex-1">{d}, 2026</span>
-                <Badge tone="green">Paid</Badge>
-                <span className="num w-16 text-right">${i === 3 ? 29 : 79}.00</span>
-                <button className="cursor-pointer text-muted hover:text-ink" onClick={() => toast({ kind: "info", title: "Invoice PDF downloads in production" })}>
-                  <Download className="size-3.5" />
-                </button>
-              </li>
-            ))}
-          </ul>
-        </Card>
+        </div>
       </div>
 
-      <div className="mt-8 mb-4 flex items-end justify-between">
+      {/* Plans */}
+      <div className="mt-8 mb-3 flex items-end justify-between gap-4">
         <div>
-          <h2 className="font-display text-[26px]">Compare plans</h2>
-          <p className="text-xs text-muted">Every plan includes a 14-day trial, or stays free until we recover your first $500.</p>
+          <h2 className="font-display text-[24px] tracking-tight text-ink">Choose how much recovery you need</h2>
+          <p className="text-[13px] text-muted">
+            {firstTime ? `Every plan starts with a ${TRIAL.days}-day free trial and ${TRIAL.credits} credits. Cancel any time.` : "Switch any time; Stripe prorates the difference."}
+          </p>
         </div>
-        <Segmented value={cycle} onChange={setCycle} options={[{ value: "monthly", label: "Monthly" }, { value: "annual", label: "Annual · 2 months free" }]} />
       </div>
-      <div className="grid gap-3 md:grid-cols-3 xl:grid-cols-5">
-        {PLANS.map((p) => {
-          const isCur = p.id === current;
+      <div className="grid gap-4 md:grid-cols-3">
+        {PAID_PLANS.map((id) => {
+          const p = PLANS[id];
+          const current = data.plan === id && data.active;
+          const popular = id === "growth";
           return (
-            <Card key={p.id} className={cn("flex flex-col p-5", p.id === "growth" && "ring-2 ring-revive", isCur && "border-ink")}>
+            <Card key={id} className={cn("relative flex flex-col p-6", popular && "border-forest/40 ring-4 ring-revive/25", current && "border-forest")}>
+              {popular && <span className="absolute -top-3 left-6 rounded-full bg-ink px-2.5 py-1 text-[10px] font-bold tracking-wide text-revive uppercase">Most popular</span>}
               <div className="flex items-center justify-between">
                 <span className="text-[15px] font-semibold">{p.name}</span>
-                {p.id === "growth" && <Badge tone="lime">Popular</Badge>}
+                {current && <Badge tone="green">Current</Badge>}
               </div>
-              <div className="text-[11px] text-faint">{p.mrr}</div>
-              <div className="mt-4 font-display text-[36px] leading-none">
-                {p.price ? `$${cycle === "annual" ? Math.round((p.price * 10) / 12) : p.price}` : p.id === "performance" ? "12%" : "Custom"}
-                {p.price && <span className="font-sans text-xs text-muted"> /mo</span>}
+              <div className="mt-3 flex items-baseline gap-1">
+                <span className="font-display text-[40px] leading-none text-ink">{usd(p.priceCents)}</span>
+                <span className="text-[13px] text-muted">/month</span>
               </div>
-              <ul className="mt-4 flex-1 space-y-2">
-                {p.features.map((f) => (
-                  <li key={f} className="flex gap-2 text-xs text-ink-2">
+              <p className="mt-2 min-h-[40px] text-[12px] text-muted">{p.blurb}</p>
+              <ul className="mt-4 flex-1 space-y-2 text-[13px]">
+                {[
+                  `${p.credits.toLocaleString()} credits a month`,
+                  `${p.feePct}% fee on payments RetryHawk recovers`,
+                  `Up to ${p.stepsPerHour} recovery steps an hour`,
+                  "Smart retries, email reminders, card-update links",
+                  ...(p.features.paydayLearning ? ["Learns each customer's payday"] : []),
+                  ...(p.features.sms ? ["SMS and WhatsApp (when connected)"] : []),
+                  ...(p.features.reviewRules ? ["Custom owner-review rules"] : []),
+                ].map((f) => (
+                  <li key={f} className="flex gap-2">
                     <Check className="mt-0.5 size-3.5 shrink-0 text-forest" /> {f}
                   </li>
                 ))}
               </ul>
-              <Button className="mt-5 w-full" variant={isCur ? "secondary" : p.id === "growth" ? "revive" : "primary"} disabled={isCur} onClick={() => setTarget(p)}>
-                {isCur ? "Current plan" : p.id === "enterprise" ? "Talk to us" : "Switch"}
-              </Button>
+              {data.canManage ? (
+                <Button className="mt-6 w-full" variant={popular ? "primary" : "secondary"} disabled={current || !data.billingReady} onClick={() => go("/api/billing/checkout", { plan: id })}>
+                  {current ? "Your plan" : data.active ? `Switch to ${p.name}` : firstTime ? `Start ${TRIAL.days}-day trial` : `Choose ${p.name}`}
+                  {!current && <ArrowRight className="size-4" />}
+                </Button>
+              ) : (
+                <p className="mt-6 text-center text-[12px] text-muted">Only the account owner can change the plan.</p>
+              )}
             </Card>
           );
         })}
       </div>
 
-      <Modal
-        open={!!target}
-        onClose={() => setTarget(null)}
-        title={target?.id === "enterprise" ? "Talk to sales" : `Switch to ${target?.name}?`}
-        subtitle={target?.id === "enterprise" ? "We'll set up SSO, DPA and a custom SLA." : "Changes apply immediately and are prorated on your next invoice."}
-        footer={
-          <>
-            <Button variant="ghost" onClick={() => setTarget(null)}>
-              Cancel
-            </Button>
-            <Button loading={busy} onClick={change}>
-              {target?.id === "enterprise" ? "Request a call" : "Confirm switch"}
-            </Button>
-          </>
-        }
-      >
-        <p className="text-[13px] text-muted">
-          {target?.price ? `$${target.price}/month` : target?.id === "performance" ? "12% of revenue RetryHawk recovers, billed monthly." : "Custom pricing."}
-        </p>
-      </Modal>
+      {/* How credits work */}
+      <div className="mt-8 grid gap-4 lg:grid-cols-[1.3fr_1fr]">
+        <Card className="p-6">
+          <div className="flex items-center gap-2 text-[15px] font-semibold">
+            <Sparkles className="size-4 text-forest" /> What uses credits
+          </div>
+          <p className="mt-1 text-[12px] text-muted">Only real work costs credits. Planning, practice mode and analytics are always free.</p>
+          <table className="mt-4 w-full text-[13px]">
+            <tbody className="divide-y divide-line">
+              {(Object.keys(CREDIT_COST) as CreditReason[]).map((k) => (
+                <tr key={k}>
+                  <td className="py-2">{CREDIT_LABEL[k]}</td>
+                  <td className="py-2 text-right font-semibold num">
+                    {CREDIT_COST[k]} credit{CREDIT_COST[k] === 1 ? "" : "s"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="mt-3 text-[12px] text-muted">A typical failed payment uses about 9 to 13 credits from failure to recovery. Unused plan credits roll over for one month. If credits run out, recovery pauses until you add more; nothing is lost.</p>
+        </Card>
+        <Card className="p-6">
+          <div className="flex items-center gap-2 text-[15px] font-semibold">
+            <ShieldCheck className="size-4 text-forest" /> Our promises
+          </div>
+          <ul className="mt-4 space-y-3 text-[13px] text-ink-2">
+            <li>
+              <b>Free until you&apos;re sure.</b> Connect Stripe and see every failed payment and the full recovery plan before paying anything.
+            </li>
+            <li>
+              <b>{TRIAL.days}-day free trial</b> with {TRIAL.credits} credits on your first plan.
+            </li>
+            <li>
+              <b>No fee on your first {usd(FEE_WAIVER_USD_CENTS)} recovered.</b>
+            </li>
+            <li>
+              <b>No fee when customers pay on their own.</b> We only charge when RetryHawk recovered the payment.
+            </li>
+            <li>
+              <b>Recovery guarantee.</b> If we recover less than your plan price in a month, that month comes back as credit on your next invoice.
+            </li>
+          </ul>
+          <Link href="/docs/pricing" target="_blank" className="mt-4 inline-flex items-center gap-1 text-[12px] font-medium text-forest hover:underline">
+            How pricing works, with examples <ArrowRight className="size-3" />
+          </Link>
+        </Card>
+      </div>
     </div>
   );
 }

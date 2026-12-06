@@ -1,5 +1,6 @@
 import "server-only";
 import { prisma } from "@retryhawk/db";
+import { canRecover } from "@retryhawk/core";
 import { envFlag, fetchAccountName, isDryRun } from "@retryhawk/recovery";
 import { HttpError, requireMerchant, requireOwner } from "./session";
 import { accountScope } from "./scope";
@@ -21,6 +22,10 @@ export type RecoveryMode = {
   emailReady: boolean;
   keyMode: "test" | "live" | null;
   planned: number;
+  /** RetryHawk plan: recovery needs a paid plan or trial, and credits. */
+  plan: string;
+  planActive: boolean;
+  credits: number;
   /** The connected Stripe account, so it's clear whose data is on screen. */
   account: { id: string; name: string | null; livemode: boolean } | null;
 };
@@ -42,7 +47,7 @@ export async function recoveryMode(): Promise<RecoveryMode> {
     if (name) conn = await db.connection.update({ where: { id: conn.id }, data: { displayName: name } });
   }
   const [m, connected, planned] = await Promise.all([
-    db.merchant.findUniqueOrThrow({ where: { id: s.merchant.id }, select: { dryRun: true, liveSince: true } }),
+    db.merchant.findUniqueOrThrow({ where: { id: s.merchant.id }, select: { dryRun: true, liveSince: true, plan: true, subscriptionStatus: true, creditBalance: true } }),
     db.connection.count({ where: { merchantId: s.merchant.id, status: "active" } }),
     db.scheduledJob.count({ where: { status: "scheduled", failedPayment: { ...(await accountScope()).payments, status: "active" } } }),
   ]);
@@ -57,6 +62,9 @@ export async function recoveryMode(): Promise<RecoveryMode> {
     emailReady: !!process.env.RESEND_API_KEY?.trim(),
     keyMode: key.startsWith("sk_live_") ? "live" : key ? "test" : null,
     planned,
+    plan: m.plan,
+    planActive: canRecover(m.subscriptionStatus),
+    credits: m.creditBalance,
     account: conn ? { id: conn.externalAccountId, name: conn.displayName, livemode: conn.livemode } : null,
   };
 }
@@ -70,6 +78,7 @@ export async function setRecoveryMode(live: boolean): Promise<RecoveryMode> {
   if (live) {
     const reason = serverReason();
     if (reason) throw new HttpError(`Recovery can't start yet: ${reason}`, 400);
+    if (!canRecover(s.merchant.subscriptionStatus)) throw new HttpError("Choose a plan to start recovering. Everything up to here is free.", 402, "no_plan");
     if (!(await db.connection.count({ where: { merchantId: s.merchant.id, status: "active" } }))) throw new HttpError("Connect Stripe before starting recovery.", 400);
 
     // Steps that fell due while practising would all fire on the next run. Shift each

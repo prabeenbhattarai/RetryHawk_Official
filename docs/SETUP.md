@@ -154,6 +154,25 @@ This is how other businesses connect their Stripe to RetryHawk. Your own test ke
 
 Disconnecting (onboarding page, or removing the app in Stripe) stops all work on that account.
 
+## Plans, credits and success fees (RetryHawk's own billing)
+
+RetryHawk bills businesses on **your RetryHawk Stripe account** (the same `STRIPE_SECRET_KEY`). Plans, credit costs and fees live in `packages/core/src/billing.ts`; the docs, landing page and billing pages all read from there.
+
+- **Free:** sign up, connect Stripe, see the plan, Live activity, practice mode, analytics.
+- **Plans** (Starter $29, Growth $79, Scale $199) include monthly credits and a 14-day trial with 300 credits on the first plan. Credit packs: 500 for $15.
+- **Credits** are spent only on real work (retry 1, email 1, SMS/WhatsApp 4, plan-changing decision 2, owner review 3, payday learning 2). At 0 the engine pauses.
+- **Success fee** (4% / 2.5% / 1.5%) only on payments RetryHawk recovered, after the first $100. Added to the next RetryHawk invoice as a pending invoice item.
+- **Guarantee:** if a month's recovered total is below the plan price, the price is credited to the next invoice.
+
+Setup in Stripe (test mode first):
+
+1. Nothing to create by hand: the three plan products and prices are created automatically (with lookup keys) the first time someone subscribes.
+2. **Settings → Billing → Customer portal**: turn it on (lets owners update cards, see invoices and cancel).
+3. **Developers → Webhooks → Add destination → Your account** (not connected accounts), URL `https://www.retryhawk.com/api/webhooks/stripe`, events: `checkout.session.completed`, `customer.subscription.created`, `customer.subscription.updated`, `customer.subscription.deleted`, `invoice.paid`. Put its signing secret in `STRIPE_WEBHOOK_SECRET`.
+4. Locally: `stripe listen --forward-to localhost:3000/api/webhooks/stripe` and use the printed secret.
+
+Billing events carry `metadata.retryhawk_merchant`, so they are handled as billing and never mixed with a connected merchant's own events.
+
 ## Deploying (Vercel + Neon)
 
 **Database: Neon Postgres.** Neon is serverless Postgres and the database Vercel itself offers in its Marketplace (Vercel's own "Postgres" product moved to Neon). It has a free tier, scales to zero when idle, and gives you a pooled connection string that suits serverless functions. RetryHawk needs nothing beyond plain Postgres, so you can switch later without code changes.

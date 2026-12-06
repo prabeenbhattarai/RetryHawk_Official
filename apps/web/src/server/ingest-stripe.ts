@@ -1,8 +1,9 @@
 import "server-only";
 import type Stripe from "stripe";
-import { approxUsd, buildPlan, classifyDecline, decide, pickSequence, timezoneForCountry, type PlanStep, type StepKind } from "@retryhawk/core";
+import { isBillingEvent, handleBillingEvent } from "./billing";
+import { approxUsd, buildPlan, canRecover, classifyDecline, decide, pickSequence, planOf, timezoneForCountry, type PlanStep, type StepKind } from "@retryhawk/core";
 import { prisma, type Connection, type Prisma } from "@retryhawk/db";
-import { decisionContextFrom, markConnectionRevoked, stripe as stripeClient, stripeAccountOpts, refreshPaydayProfile } from "@retryhawk/recovery";
+import { decisionContextFrom, markConnectionRevoked, stripe as stripeClient, stripeAccountOpts, refreshPaydayProfile, recordSuccessFee, chargeCredits } from "@retryhawk/recovery";
 
 // Stripe webhook ingest.
 //
@@ -36,7 +37,7 @@ export async function ingestStripeEvent(event: Stripe.Event): Promise<IngestResu
   if (!stored) {
     try {
       stored = await db.webhookEvent.create({
-        data: { provider: "stripe", externalEventId: event.id, type: event.type, livemode: event.livemode, payload: json(event), merchantId: connection?.merchantId, accountId },
+        data: { provider: "stripe", externalEventId: event.id, type: event.type, livemode: event.livemode, payload: json(event), merchantId: isBillingEvent(event) ? null : connection?.merchantId, accountId },
       });
     } catch (e) {
       // Two deliveries raced; the other one is handling it.
@@ -49,6 +50,17 @@ export async function ingestStripeEvent(event: Stripe.Event): Promise<IngestResu
     await db.webhookEvent.update({ where: { id: stored!.id }, data: { status, error: status === "processed" ? null : detail, processedAt: new Date() } });
     return { status, detail, paymentId };
   };
+
+  // RetryHawk's own billing (plans, credit packs) on the platform account.
+  if (isBillingEvent(event)) {
+    try {
+      return finish("processed", `Billing: ${await handleBillingEvent(event)}`);
+    } catch (e) {
+      console.error("[billing webhook]", event.id, e);
+      await finish("failed", e instanceof Error ? e.message : "Billing event failed");
+      throw e; // Stripe retries it
+    }
+  }
 
   if (event.type === "account.application.deauthorized") {
     await markConnectionRevoked(accountId);
@@ -233,7 +245,13 @@ async function onInvoiceFailed(event: Stripe.Event, conn: Connection) {
 
   // Learn when this customer's money usually arrives (their Stripe history plus ours),
   // before the first decision so it already uses it. Never blocks the webhook.
-  payment.customer.paydayProfile = ((await refreshPaydayProfile(customer.id).catch(() => null)) ?? null) as typeof payment.customer.paydayProfile;
+  // Growth and Scale only, on a paid plan; 2 credits when it actually reads their history.
+  if (planOf(merchant.plan).features.paydayLearning && canRecover(merchant.subscriptionStatus)) {
+    const before = (customer.paydayProfile as { updatedAt?: string } | null)?.updatedAt;
+    const learned = await refreshPaydayProfile(customer.id).catch(() => null);
+    if (learned && learned.updatedAt !== before) await chargeCredits(merchant, "payday", payment.id).catch(() => null);
+    payment.customer.paydayProfile = (learned ?? null) as typeof payment.customer.paydayProfile;
+  }
 
   // Run the engine once on the first step, so the dashboard can show what
   // will happen and why. The worker decides again when the step is due.
@@ -279,8 +297,11 @@ async function onInvoicePaid(event: Stripe.Event, conn: Connection) {
     db.scheduledJob.updateMany({ where: { failedPaymentId: p.id, status: "scheduled" }, data: { status: "cancelled" } }),
     db.review.updateMany({ where: { failedPaymentId: p.id, status: "pending" }, data: { status: "expired", decidedAt: paidAt, decidedBy: "Engine", resolution: "Invoice was paid before review" } }),
   ]);
+  // RetryHawk's fee on this recovery (none if the customer paid on their own).
+  await recordSuccessFee(p.id).catch((e) => console.error("[success fee]", p.id, e));
   // A recovery is the best evidence of when this customer's money arrives: relearn now.
-  await refreshPaydayProfile(p.customerId, { force: true }).catch(() => null);
+  const pm = await db.merchant.findUnique({ where: { id: p.merchantId }, select: { plan: true } });
+  if (planOf(pm?.plan).features.paydayLearning) await refreshPaydayProfile(p.customerId, { force: true }).catch(() => null);
   return { status: "processed" as const, detail: `Recovered ${inv.id} via ${recoveredBy}`, paymentId: p.id };
 }
 

@@ -2,6 +2,7 @@
 
 import { ArrowRight, ArrowUpRight, BarChart3, CalendarClock, Check, CreditCard, Mail, MessageCircle, MessageSquare, RefreshCw, ScanSearch, ShieldCheck, Smartphone, Sparkles } from "lucide-react";
 import Link from "next/link";
+import { FEE_WAIVER_USD_CENTS, PAID_PLANS, PLANS, TRIAL } from "@retryhawk/core";
 import { HeroAuthLink } from "@/components/site/hero-auth-link";
 import type { ReactNode } from "react";
 import { Logo } from "@/components/app/logo";
@@ -111,7 +112,7 @@ function Hero() {
               </Link>
               <HeroAuthLink />
             </div>
-            <p className="mt-4 text-sm text-muted">Free until we recover your first $500. Business email required.</p>
+            <p className="mt-4 text-sm text-muted">Free to connect and see your plan. No fee on your first $100 recovered.</p>
           </Reveal>
         </div>
 
@@ -583,32 +584,55 @@ function Integrations() {
 
 /* --------------------------------- Pricing --------------------------------- */
 function Pricing() {
-  const plans = [
-    { n: "Starter", p: 29, s: "Up to $10k MRR", f: ["1 billing provider", "Email reminders", "Card expiry warnings", "Recovery dashboard"], cls: "organic bg-surface" },
-    { n: "Growth", p: 79, s: "$10k to $50k MRR", f: ["Everything in Starter", "SMS and WhatsApp", "A/B tests on copy and timing", "Slack alerts", "Seven languages"], cls: "organic-2 bg-night text-white", hot: true },
-    { n: "Scale", p: 199, s: "$50k to $250k MRR", f: ["Everything in Growth", "Several provider accounts", "In-app banner SDK", "CRM sync", "Priority support"], cls: "organic-3 bg-surface" },
-  ];
+  // Real plans, from the same definition the product bills with.
+  const style: Record<string, { cls: string; hot?: boolean; s: string }> = {
+    starter: { cls: "organic bg-surface", s: "About 60 failed payments a month" },
+    growth: { cls: "organic-2 bg-night text-white", hot: true, s: "About 250 failed payments a month" },
+    scale: { cls: "organic-3 bg-surface", s: "800+ failed payments a month" },
+  };
+  const plans = PAID_PLANS.map((id) => {
+    const p = PLANS[id];
+    return {
+      id,
+      n: p.name,
+      p: p.priceCents / 100,
+      ...style[id],
+      f: [
+        `${p.credits.toLocaleString()} credits a month`,
+        `${p.feePct}% fee on payments we recover`,
+        `Up to ${p.stepsPerHour} recovery steps an hour`,
+        "Smart retries, reminders, card-update links",
+        ...(p.features.paydayLearning ? ["Learns each customer's payday"] : ["Payday-aware timing by country"]),
+        ...(p.features.reviewRules ? ["Custom owner-review rules"] : ["Owner review for risky steps"]),
+      ],
+    };
+  });
   return (
     <section id="pricing" className={cn("relative py-28", PAD)}>
       <Blob seed={113} colors={["#e7f6d5", "#c6f16b"]} className="site-glow pointer-events-none absolute top-24 left-1/2 w-[900px] -translate-x-1/2 opacity-50" dur={26} />
       <Reveal className="relative text-center">
         <Eyebrow>Pricing</Eyebrow>
-        <H2>Pays for itself in the first week.</H2>
-        <p className="mx-auto mt-6 max-w-xl text-lg text-ink-2">Prefer to pay on results? Choose Performance and pay 12% of what we recover. If we recover nothing, you pay nothing.</p>
+        <H2>See it work before you pay.</H2>
+        <p className="mx-auto mt-6 max-w-xl text-lg text-ink-2">Connect Stripe and see every failed payment and the full recovery plan for free. Pay when you want RetryHawk to start recovering.</p>
       </Reveal>
       <Reveal delay={80} className="relative mx-auto mt-12 max-w-5xl">
         <div className="organic-2 flex flex-col items-start justify-between gap-6 bg-forest p-8 text-white sm:flex-row sm:items-center sm:p-10">
           <div>
-            <div className="text-xs font-bold tracking-[0.18em] text-revive uppercase">Performance plan</div>
-            <div className="font-display heavy mt-2 text-[clamp(30px,3.4vw,48px)]">You only pay when we recover.</div>
-            <p className="mt-2 text-white/70">12% of recovered revenue. No monthly fee. Cancel any time.</p>
+            <div className="text-xs font-bold tracking-[0.18em] text-revive uppercase">Free until you&apos;re sure</div>
+            <div className="font-display heavy mt-2 text-[clamp(30px,3.4vw,48px)]">No risk, start to finish.</div>
+            <ul className="mt-3 grid gap-1.5 text-white/75 sm:grid-cols-2">
+              <li>Free to connect and see your plan</li>
+              <li>{TRIAL.days}-day trial with {TRIAL.credits} credits</li>
+              <li>No fee on your first ${FEE_WAIVER_USD_CENTS / 100} recovered</li>
+              <li>Recover less than your plan? That month is on us</li>
+            </ul>
           </div>
           <div className="flex shrink-0 flex-col gap-2 sm:w-56">
             <Link href="/signup" className="inline-flex h-12 items-center justify-center rounded-full bg-revive font-bold text-night transition hover:bg-white">
-              Start recovering free
+              Connect Stripe free
             </Link>
-            <Link href="/contact" className="inline-flex h-12 items-center justify-center rounded-full border-2 border-white/30 font-semibold text-white transition hover:border-white">
-              Talk to sales
+            <Link href="/docs/pricing" className="inline-flex h-12 items-center justify-center rounded-full border-2 border-white/30 font-semibold text-white transition hover:border-white">
+              How pricing works
             </Link>
           </div>
         </div>
