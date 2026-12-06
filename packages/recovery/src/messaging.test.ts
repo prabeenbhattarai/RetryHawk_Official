@@ -35,4 +35,15 @@ describe("dry run and messages", () => {
     const r = await sendMessage({ channel: "email", to: "customer@example.com", text: "hi", fromName: "Acme", toCustomer: true });
     expect(r.transport).toBe("resend");
   });
+
+  it("a company still in practice mode never contacts customers, even with the server live", async () => {
+    vi.stubEnv("RETRYHAWK_DRY_RUN", "false");
+    vi.stubEnv("STRIPE_SECRET_KEY", "sk_test_x");
+    vi.stubEnv("RESEND_API_KEY", "re_test_key");
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch", fetch);
+    const r = await sendMessage({ channel: "email", to: "customer@example.com", text: "hi", fromName: "Acme", toCustomer: true, dryRun: true });
+    expect(r.transport).toBe("dry-run");
+    expect(fetch).not.toHaveBeenCalled();
+  });
 });

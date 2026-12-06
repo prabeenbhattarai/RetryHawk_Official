@@ -1,5 +1,5 @@
 import { prisma } from "@retryhawk/db";
-import { appUrl, customerDestination, isDryRun, verifyCardLink } from "@retryhawk/recovery";
+import { appUrl, customerDestination, isDryRunFor, verifyCardLink } from "@retryhawk/recovery";
 
 // GET /u/card/<signed token>
 // The link inside expiring-card reminders. Opens the Stripe Billing Portal at
@@ -17,7 +17,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ token: 
   const merchant = await db.merchant.findUnique({ where: { id: t.merchantId } });
   const connection = await db.connection.findFirst({ where: { merchantId: t.merchantId, provider: "stripe", status: "active" }, orderBy: { connectedAt: "desc" } });
   if (!merchant || !connection) return page("This link has expired", "Please contact support for a new link.", 404);
-  if (isDryRun()) return page("Dry run", `In live mode this opens the Stripe Billing Portal for customer ${t.customerId}.`);
+  if (isDryRunFor(merchant)) return page("Dry run", `In live mode this opens the Stripe Billing Portal for customer ${t.customerId}.`);
 
   try {
     const url = await customerDestination(connection.externalAccountId, { customerId: t.customerId, needsAuth: false, returnUrl: `${appUrl()}/u/done` });

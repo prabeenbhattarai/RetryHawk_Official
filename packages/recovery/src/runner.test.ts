@@ -14,7 +14,7 @@ const db = prisma();
 
 async function reset() {
   await db.$executeRawUnsafe(`TRUNCATE "Merchant" CASCADE`);
-  await db.merchant.create({ data: { id: MERCHANT, name: "Test Co", reviewPolicy: { ...DEFAULT_POLICY } } });
+  await db.merchant.create({ data: { id: MERCHANT, name: "Test Co", reviewPolicy: { ...DEFAULT_POLICY }, dryRun: false } });
   await db.connection.create({ data: { merchantId: MERCHANT, provider: "stripe", externalAccountId: "self" } });
   await ensureDefaultTemplates(MERCHANT);
   await db.sequence.create({ data: { id: "seq_test", merchantId: MERCHANT, name: "Smart recovery", isDefault: true, appliesTo: ["SOFT", "UNKNOWN", "HARD", "FRAUD", "AUTH_REQUIRED"], endAction: "cancel", steps: DEFAULT_SEQUENCE_STEPS as unknown as object[] } });
@@ -210,6 +210,26 @@ describe("disconnected accounts", () => {
     expect(await db.message.count({ where: { failedPaymentId: p.id } })).toBe(0);
 
     await db.connection.updateMany({ where: { merchantId: MERCHANT }, data: { status: "active" } });
+    const again = await runDue({ asOf: FAR, simulate: true });
+    expect(again.results.find((r) => r.paymentId === p.id)).toBeDefined();
+  });
+});
+
+describe("practice mode", () => {
+  beforeEach(reset);
+
+  it("plans steps but runs nothing until the owner starts recovery", async () => {
+    const p = await failed();
+    const FAR = new Date(p.failedAt.getTime() + 60 * 86_400_000);
+    await db.merchant.update({ where: { id: MERCHANT }, data: { dryRun: true } });
+
+    const s = await runDue({ asOf: FAR, simulate: true });
+    expect(s.results.find((r) => r.paymentId === p.id)).toBeUndefined();
+    expect(await db.scheduledJob.count({ where: { failedPaymentId: p.id, status: "scheduled" } })).toBeGreaterThan(0);
+    expect(await db.retryAttempt.count({ where: { failedPaymentId: p.id } })).toBe(0);
+    expect(await db.message.count({ where: { failedPaymentId: p.id } })).toBe(0);
+
+    await db.merchant.update({ where: { id: MERCHANT }, data: { dryRun: false } });
     const again = await runDue({ asOf: FAR, simulate: true });
     expect(again.results.find((r) => r.paymentId === p.id)).toBeDefined();
   });

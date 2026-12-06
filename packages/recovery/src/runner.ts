@@ -69,6 +69,8 @@ async function claimDue(workerId: string, asOf: Date, limit: number): Promise<st
       WHERE f.status = 'active'
         -- Nothing runs for an account that's been disconnected (here or from Stripe).
         AND EXISTS (SELECT 1 FROM "Connection" c WHERE c."merchantId" = f."merchantId" AND c.provider = f.provider AND c.status = 'active')
+        -- Nor for a company still in practice mode: steps are planned, not run, until the owner starts recovery.
+        AND EXISTS (SELECT 1 FROM "Merchant" m WHERE m.id = f."merchantId" AND m."dryRun" = false)
         AND (f."lockedUntil" IS NULL OR f."lockedUntil" < (now() AT TIME ZONE 'UTC'))
         AND NOT EXISTS (SELECT 1 FROM "Review" r WHERE r."failedPaymentId" = f.id AND r.status = 'pending')
         AND (
@@ -202,7 +204,7 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
 
     case "end_sequence": {
       const action = d.endAction ?? (p.sequence?.endAction as "cancel" | "pause" | "unpaid") ?? "cancel";
-      const done = await applyEndAction(accountId, action, { invoiceId: p.externalInvoiceId, subscriptionId: p.externalSubscriptionId });
+      const done = await applyEndAction(accountId, action, { invoiceId: p.externalInvoiceId, subscriptionId: p.externalSubscriptionId }, { dryRun: p.merchant.dryRun });
       await cancelRest();
       await db.failedPayment.update({ where: { id: p.id }, data: { status: "lost" } });
       await event({ type: "lost", title: "Recovery ended", detail: `${d.summary} ${done}.`, result: "failed" });
@@ -213,7 +215,7 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
     case "retry": {
       const attemptNo = p.attempts + 1;
       const key = `rh_${p.id}_${job?.id ?? "manual"}_${attemptNo}`;
-      const r = await payInvoice(accountId, p.externalInvoiceId, key);
+      const r = await payInvoice(accountId, p.externalInvoiceId, key, { dryRun: p.merchant.dryRun });
       await db.retryAttempt.create({ data: { failedPaymentId: p.id, idempotencyKey: `${key}_${now.getTime()}`, succeeded: r.ok, declineCode: r.ok ? null : r.declineCode, networkAdvice: r.ok ? null : r.networkAdvice } });
       await finishJob("done");
       if (r.ok) {
@@ -263,7 +265,7 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
         const legacy = { kind, merchantName: brandName, customerName: p.customer.name, amountMinor: p.amountMinor, currency: p.currency, planName: p.planName, cardLast4: p.cardLast4, link: vars.updateLink };
         out = channel === "email" ? renderMessage(legacy) : { text: renderShort(legacy) };
       }
-      const res = await sendMessage({ channel, to, subject: out.subject, text: out.text, html: out.html, fromName: brandName, toCustomer: true });
+      const res = await sendMessage({ channel, to, subject: out.subject, text: out.text, html: out.html, fromName: brandName, toCustomer: true, dryRun: p.merchant.dryRun });
       await db.message.update({ where: { id: msg.id }, data: { status: res.ok ? "sent" : "failed", providerMessageId: res.providerMessageId, sentAt: res.ok ? now : null } });
       await finishJob("done");
       if (res.ok) await db.failedPayment.update({ where: { id: p.id }, data: { messagesSent: { increment: 1 } } });

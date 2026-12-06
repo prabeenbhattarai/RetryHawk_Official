@@ -81,6 +81,12 @@ model Merchant {
   /// Last time a Stripe webhook changed this company's business data (subscriptions,
   /// invoices, refunds). The dashboard compares it with what it loaded to offer a reload.
   stripeChangedAt DateTime?
+  /// Practice mode: the engine plans and decides on real data but charges nothing,
+  /// changes nothing in Stripe and contacts no customer. Every new company starts here;
+  /// the owner switches to live recovery when ready.
+  dryRun       Boolean  @default(true)
+  /// When the owner last switched to live recovery.
+  liveSince    DateTime?
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
 

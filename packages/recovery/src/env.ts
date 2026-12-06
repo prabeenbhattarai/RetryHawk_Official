@@ -24,6 +24,11 @@ export function isDryRun() {
   return envFlag("RETRYHAWK_DRY_RUN") || !process.env.STRIPE_SECRET_KEY?.trim();
 }
 
+/** Dry run for one company: the server-wide setting, or the company's own practice mode. */
+export function isDryRunFor(m?: { dryRun?: boolean } | null) {
+  return isDryRun() || !!m?.dryRun;
+}
+
 let client: Stripe | null = null;
 
 export function stripe(): Stripe | null {

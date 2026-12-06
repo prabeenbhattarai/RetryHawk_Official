@@ -17,8 +17,9 @@ import { LiveStatus } from "./data-mode";
 import { CommandPalette } from "./command-palette";
 import { SimulateModal } from "./simulate-modal";
 import { NewDataBar } from "./new-data-bar";
+import { PracticeBanner } from "./recovery-mode";
 
-type NavItem = { href: string; label: string; icon: ReactNode; badge?: "active" | "new" | "reviews" };
+type NavItem = { href: string; label: string; icon: ReactNode; badge?: "active" | "new" | "reviews" | "live" };
 const NAV: { group: string; items: NavItem[] }[] = [
   {
     group: "Recover",
@@ -26,6 +27,7 @@ const NAV: { group: string; items: NavItem[] }[] = [
       { href: "/dashboard", label: "Overview", icon: <LayoutGrid /> },
       { href: "/dashboard/payments", label: "Failed payments", icon: <CreditCard />, badge: "active" },
       { href: "/dashboard/reviews", label: "Review queue", icon: <ShieldCheck />, badge: "reviews" },
+      { href: "/dashboard/activity", label: "Live activity", icon: <Activity />, badge: "live" },
       { href: "/dashboard/simulator", label: "Flow simulator", icon: <FlaskConical />, badge: "new" },
       { href: "/dashboard/pre-dunning", label: "Pre-dunning", icon: <CalendarClock /> },
     ],
@@ -111,7 +113,9 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
   }, []);
 
   const isActive = (href: string) => (href === "/dashboard" ? pathname === href : pathname.startsWith(href));
-  const k = overview.data?.kpis;
+  // With no billing connection there's nothing being recovered: every count reads 0.
+  const k = isConnected === false ? undefined : overview.data?.kpis;
+  const pendingReviews = isConnected === false ? 0 : (reviews.data?.counts.pending ?? 0);
   const user = account;
   const initials = account.merchant.split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]!.toUpperCase()).join("") || "RH";
 
@@ -153,7 +157,8 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
                     <span className="flex-1">{it.label}</span>
                     {it.badge === "active" && !!k?.activeCount && <span className="num rounded-md bg-ember/90 px-1.5 text-[10px] font-semibold text-white">{k.activeCount}</span>}
                     {it.badge === "new" && <span className="rounded-md bg-revive/15 px-1.5 text-[10px] font-semibold text-revive">Live</span>}
-                    {it.badge === "reviews" && !!reviews.data?.counts.pending && <span className="num rounded-md bg-amber px-1.5 text-[10px] font-semibold text-night">{reviews.data.counts.pending}</span>}
+                    {it.badge === "reviews" && !!pendingReviews && <span className="num rounded-md bg-amber px-1.5 text-[10px] font-semibold text-night">{pendingReviews}</span>}
+                    {it.badge === "live" && isConnected && <span className="size-1.5 animate-pulse-dot rounded-full bg-revive" aria-hidden />}
                   </Link>
                 );
               })}
@@ -239,6 +244,7 @@ export function AppShell({ children, account, setup }: { children: ReactNode; ac
           )}
         </header>
         <main className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+          {!setup && pathname !== "/dashboard/activity" && <PracticeBanner />}
           {!setup && <NewDataBar />}
           {connectedNote !== null && (
             <div className="mb-5 flex animate-fade-up items-center gap-3 rounded-2xl border border-forest/20 bg-mint px-4 py-3 text-[13px] text-forest">

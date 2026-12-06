@@ -9,8 +9,8 @@ export type PayResult =
   | { ok: false; declineCode: string; networkAdvice: string | null; message: string; dryRun?: boolean };
 
 /** Retry the invoice's payment. The idempotency key makes a repeated call safe. */
-export async function payInvoice(accountId: string, invoiceId: string, idempotencyKey: string): Promise<PayResult> {
-  if (isDryRun()) return { ok: false, dryRun: true, declineCode: "dry_run", networkAdvice: null, message: "Dry run: no charge attempted" };
+export async function payInvoice(accountId: string, invoiceId: string, idempotencyKey: string, opts: { dryRun?: boolean } = {}): Promise<PayResult> {
+  if (isDryRun() || opts.dryRun) return { ok: false, dryRun: true, declineCode: "dry_run", networkAdvice: null, message: "Dry run: no charge attempted" };
   const s = stripe()!;
   try {
     await s.invoices.pay(invoiceId, {}, { idempotencyKey, ...stripeAccountOpts(accountId) });
@@ -28,8 +28,8 @@ export async function payInvoice(accountId: string, invoiceId: string, idempoten
 }
 
 /** Apply the merchant's end action once recovery is over. */
-export async function applyEndAction(accountId: string, action: "cancel" | "pause" | "unpaid", ids: { invoiceId: string; subscriptionId: string | null }): Promise<string> {
-  if (isDryRun()) return `Dry run: would ${action === "cancel" ? "cancel the subscription" : action === "pause" ? "pause collection" : "mark the invoice uncollectible"}`;
+export async function applyEndAction(accountId: string, action: "cancel" | "pause" | "unpaid", ids: { invoiceId: string; subscriptionId: string | null }, mode: { dryRun?: boolean } = {}): Promise<string> {
+  if (isDryRun() || mode.dryRun) return `Dry run: would ${action === "cancel" ? "cancel the subscription" : action === "pause" ? "pause collection" : "mark the invoice uncollectible"}`;
   const s = stripe()!;
   const opts = stripeAccountOpts(accountId);
   if (action === "unpaid" || !ids.subscriptionId) {
@@ -48,8 +48,8 @@ export async function applyEndAction(accountId: string, action: "cancel" | "paus
  * Where the customer lands from a reminder: the invoice's hosted page for
  * 3D Secure, otherwise the Billing Portal to change their card.
  */
-export async function customerDestination(accountId: string, opts: { invoiceId?: string; customerId: string; needsAuth: boolean; returnUrl: string }): Promise<string | null> {
-  if (isDryRun()) return null;
+export async function customerDestination(accountId: string, opts: { invoiceId?: string; customerId: string; needsAuth: boolean; returnUrl: string; dryRun?: boolean }): Promise<string | null> {
+  if (isDryRun() || opts.dryRun) return null;
   const s = stripe()!;
   const req = stripeAccountOpts(accountId);
   if (opts.needsAuth && opts.invoiceId) {

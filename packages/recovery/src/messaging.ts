@@ -95,8 +95,8 @@ export interface SendResult {
  * work on real data without anyone being contacted. Account emails (sign-up codes) and
  * test sends to the merchant themselves always go out.
  */
-export async function sendMessage(m: { channel: Channel; to: string; subject?: string; text: string; html?: string; fromName: string; toCustomer?: boolean }): Promise<SendResult> {
-  if (m.toCustomer && isDryRun()) {
+export async function sendMessage(m: { channel: Channel; to: string; subject?: string; text: string; html?: string; fromName: string; toCustomer?: boolean; dryRun?: boolean }): Promise<SendResult> {
+  if (m.toCustomer && (isDryRun() || m.dryRun)) {
     console.log(`[retryhawk:dry-run:${m.channel}] not sent to=${m.to}${m.subject ? ` subject="${m.subject}"` : ""}`);
     return { ok: true, transport: "dry-run", providerMessageId: `dry_${Date.now().toString(36)}` };
   }

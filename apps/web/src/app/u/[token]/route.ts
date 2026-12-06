@@ -1,5 +1,5 @@
 import { prisma } from "@retryhawk/db";
-import { appUrl, customerDestination, isDryRun, verifyPaymentLink } from "@retryhawk/recovery";
+import { appUrl, customerDestination, isDryRunFor, verifyPaymentLink } from "@retryhawk/recovery";
 
 // GET /u/<signed token>?m=<message id>
 // The link inside every reminder. Records the click, then sends the customer
@@ -25,7 +25,7 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
 
   const connection = await db.connection.findFirst({ where: { merchantId: p.merchantId, provider: p.provider } });
   const customer = p.customer.externalId;
-  if (isDryRun()) {
+  if (isDryRunFor(p.merchant)) {
     return page("Dry run", `In live mode this opens the Stripe ${p.declineCategory === "AUTH_REQUIRED" ? "invoice page to confirm the payment" : "Billing Portal to update the card"} for customer ${customer}. Add STRIPE_SECRET_KEY to turn it on.`);
   }
   try {
