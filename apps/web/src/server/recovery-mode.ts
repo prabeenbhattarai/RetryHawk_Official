@@ -2,6 +2,7 @@ import "server-only";
 import { prisma } from "@retryhawk/db";
 import { envFlag, isDryRun } from "@retryhawk/recovery";
 import { HttpError, requireMerchant, requireOwner } from "./session";
+import { accountScope } from "./scope";
 
 // Practice mode (dry run) vs live recovery for one company.
 // Every company starts in practice: RetryHawk imports, plans and decides, but runs
@@ -34,7 +35,7 @@ export async function recoveryMode(): Promise<RecoveryMode> {
   const [m, connected, planned] = await Promise.all([
     db.merchant.findUniqueOrThrow({ where: { id: s.merchant.id }, select: { dryRun: true, liveSince: true } }),
     db.connection.count({ where: { merchantId: s.merchant.id, status: "active" } }),
-    db.scheduledJob.count({ where: { status: "scheduled", failedPayment: { merchantId: s.merchant.id, status: "active" } } }),
+    db.scheduledJob.count({ where: { status: "scheduled", failedPayment: { ...(await accountScope()).payments, status: "active" } } }),
   ]);
   const key = process.env.STRIPE_SECRET_KEY?.trim() ?? "";
   return {
@@ -66,7 +67,7 @@ export async function setRecoveryMode(live: boolean): Promise<RecoveryMode> {
     // spacing between steps stays the same.
     const now = Date.now();
     const payments = await db.failedPayment.findMany({
-      where: { merchantId: s.merchant.id, status: "active" },
+      where: { ...(await accountScope()).payments, status: "active" },
       select: { id: true, jobs: { where: { status: "scheduled" }, orderBy: { runAt: "asc" }, select: { id: true, runAt: true } } },
     });
     const updates = [];

@@ -36,7 +36,7 @@ export async function ingestStripeEvent(event: Stripe.Event): Promise<IngestResu
   if (!stored) {
     try {
       stored = await db.webhookEvent.create({
-        data: { provider: "stripe", externalEventId: event.id, type: event.type, livemode: event.livemode, payload: json(event), merchantId: connection?.merchantId },
+        data: { provider: "stripe", externalEventId: event.id, type: event.type, livemode: event.livemode, payload: json(event), merchantId: connection?.merchantId, accountId },
       });
     } catch (e) {
       // Two deliveries raced; the other one is handling it.
@@ -194,6 +194,7 @@ async function onInvoiceFailed(event: Stripe.Event, conn: Connection) {
   const payment = await db.failedPayment.create({
     data: {
       merchantId: conn.merchantId,
+      accountId: conn.externalAccountId,
       customerId: customer.id,
       provider: "stripe",
       externalInvoiceId: inv.id,

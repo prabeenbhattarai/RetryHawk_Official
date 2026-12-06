@@ -90,7 +90,7 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
         create: { merchantId: merchant.id, accountId: cacheKey, data: snap as never, computedAt },
         update: { accountId: cacheKey, data: snap as never, computedAt },
       }),
-      db.metricDaily.upsert({ where: { merchantId_day: { merchantId: merchant.id, day } }, create: { merchantId: merchant.id, day, ...row }, update: row }),
+      db.metricDaily.upsert({ where: { merchantId_accountId_day: { merchantId: merchant.id, accountId: conn.externalAccountId, day } }, create: { merchantId: merchant.id, accountId: conn.externalAccountId, day, ...row }, update: row }),
     ]);
     return ready(merchant.id, conn, snap, computedAt);
   } catch (e) {
@@ -105,7 +105,7 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
 type Snapshot = { metrics: StripeMetrics; truncated: boolean };
 
 async function ready(merchantId: string, conn: { externalAccountId: string; livemode: boolean }, snap: Snapshot, computedAt: Date): Promise<StripeOverview> {
-  const rows = await prisma().metricDaily.findMany({ where: { merchantId }, orderBy: { day: "asc" }, take: 400 });
+  const rows = await prisma().metricDaily.findMany({ where: { merchantId, accountId: conn.externalAccountId }, orderBy: { day: "asc" }, take: 400 });
   return {
     state: "ready",
     account: conn.externalAccountId,

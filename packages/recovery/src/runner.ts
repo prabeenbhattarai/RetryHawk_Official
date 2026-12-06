@@ -68,7 +68,8 @@ async function claimDue(workerId: string, asOf: Date, limit: number): Promise<st
       SELECT f.id FROM "FailedPayment" f
       WHERE f.status = 'active'
         -- Nothing runs for an account that's been disconnected (here or from Stripe).
-        AND EXISTS (SELECT 1 FROM "Connection" c WHERE c."merchantId" = f."merchantId" AND c.provider = f.provider AND c.status = 'active')
+        -- (the payment's own account: another connected account never runs it)
+        AND EXISTS (SELECT 1 FROM "Connection" c WHERE c."merchantId" = f."merchantId" AND c.provider = f.provider AND c."externalAccountId" = f."accountId" AND c.status = 'active')
         -- Nor for a company still in practice mode: steps are planned, not run, until the owner starts recovery.
         AND EXISTS (SELECT 1 FROM "Merchant" m WHERE m.id = f."merchantId" AND m."dryRun" = false)
         AND (f."lockedUntil" IS NULL OR f."lockedUntil" < (now() AT TIME ZONE 'UTC'))
@@ -109,7 +110,7 @@ type Job = Loaded["jobs"][number];
 
 async function decisionFor(p: Loaded, job: Job | null, source: "sequence" | "manual", now: Date, kind?: StepKind): Promise<Decision> {
   const db = prisma();
-  const connection = await db.connection.findFirst({ where: { merchantId: p.merchantId, provider: p.provider } });
+  const connection = await db.connection.findUnique({ where: { provider_externalAccountId: { provider: p.provider, externalAccountId: p.accountId } } });
   const retriesLast30d = await db.retryAttempt.count({ where: { failedPaymentId: p.id, attemptedAt: { gte: new Date(now.getTime() - 30 * DAY) } } });
   const step = job
     ? { kind: kind ?? (job.type as StepKind), label: job.label, runAt: job.runAt, source, smart: job.deferrals > 0 ? false : job.smart }
@@ -122,15 +123,15 @@ async function decisionFor(p: Loaded, job: Job | null, source: "sequence" | "man
  * Run the next step for one invoice. `onlyIfDue` is the worker's mode;
  * without it the next step runs now (the dashboard's "Run next step").
  */
-/** True when the merchant has an active connection to this payment's billing provider. */
-async function connected(merchantId: string, provider: string) {
-  return (await prisma().connection.count({ where: { merchantId, provider: provider as never, status: "active" } })) > 0;
+/** True when the billing account this payment belongs to is connected to its company right now. */
+async function connected(p: { merchantId: string; provider: string; accountId: string }) {
+  return (await prisma().connection.count({ where: { merchantId: p.merchantId, provider: p.provider as never, externalAccountId: p.accountId, status: "active" } })) > 0;
 }
 
 export async function runNextStep(paymentId: string, opts: { asOf?: Date; onlyIfDue?: boolean; simulate?: boolean } = {}): Promise<string> {
   const p = await loadPayment(paymentId);
   if (p.status !== "active") return `skipped: payment is ${p.status}`;
-  if (!(await connected(p.merchantId, p.provider))) return "skipped: billing account disconnected";
+  if (!(await connected(p))) return "skipped: billing account disconnected";
   if (p.reviews.length) return "waiting for owner review";
   const asOf = opts.asOf ?? new Date();
   const job = p.jobs.find((j) => !j.awaitingReviewId) ?? null;
@@ -178,8 +179,8 @@ export async function applyDecision(p: Loaded, d: Actionable, job: Job | null, c
     db.paymentEvent.create({ data: { failedPaymentId: p.id, at: now, actor, ...data } });
   const finishJob = (status: "done" | "cancelled") => (job ? db.scheduledJob.update({ where: { id: job.id }, data: { status, attempts: { increment: 1 } } }) : null);
   const cancelRest = () => db.scheduledJob.updateMany({ where: { failedPaymentId: p.id, status: "scheduled" }, data: { status: "cancelled" } });
-  const connection = await db.connection.findFirst({ where: { merchantId: p.merchantId, provider: p.provider } });
-  const accountId = connection?.externalAccountId ?? "self";
+  // Always the account this payment came from.
+  const accountId = p.accountId;
 
   switch (d.action) {
     case "stop":
@@ -370,7 +371,7 @@ export async function manualAction(paymentId: string, a: ManualAction, actor: st
   const event = (data: { type: string; title: string; detail?: string; result?: string }) => db.paymentEvent.create({ data: { failedPaymentId: p.id, at: now, actor, ...data } });
   // Anything that reaches the customer or Stripe needs a live connection. Notes and
   // bookkeeping (pause, mark recovered, cancel in RetryHawk) still work.
-  if ((a.action === "retry_now" || a.action === "send_reminder" || a.action === "run_next") && !(await connected(p.merchantId, p.provider))) {
+  if ((a.action === "retry_now" || a.action === "send_reminder" || a.action === "run_next") && !(await connected(p))) {
     throw new Error("Stripe is disconnected for this account. Reconnect it to retry or send reminders.");
   }
   switch (a.action) {

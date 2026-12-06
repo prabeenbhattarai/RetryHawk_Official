@@ -7,6 +7,7 @@ import { approveReview, manualAction, previewNextDecision, rejectReview, runNext
 import type { Card, Channel, Customer, DeclineCategory, FailedPayment, OverviewData, ReviewItem, ScheduledJob, TimelineEvent, WebhookEvent } from "@/lib/types";
 import { ingestStripeEvent } from "./ingest-stripe";
 import { HttpError, SESSION_COOKIE, requireMerchant, requireWriter } from "./session";
+import { accountScope } from "./scope";
 
 // Live data: the same API shapes as the demo store, read from Postgres and
 // acted on through @retryhawk/recovery. Chosen per browser with the rh-data cookie.
@@ -116,8 +117,8 @@ function toReview(r: ReviewRow): ReviewItem {
 /* --------------------------------- Payments --------------------------------- */
 
 export async function livePayments(q: { status?: string; category?: string; search?: string; sort?: string }) {
-  const mid = await merchantId();
-  const where: Prisma.FailedPaymentWhereInput = { merchantId: mid };
+  const sc = await accountScope();
+  const where: Prisma.FailedPaymentWhereInput = { ...sc.payments };
   if (q.status && q.status !== "all") where.status = q.status as Row["status"];
   if (q.category && q.category !== "all") where.declineCategory = q.category as Row["declineCategory"];
   if (q.search) {
@@ -129,7 +130,7 @@ export async function livePayments(q: { status?: string; category?: string; sear
     ];
   }
   const rows = await prisma().failedPayment.findMany({ where, include: paymentInclude, orderBy: { failedAt: "desc" }, take: 500 });
-  const grouped = await prisma().failedPayment.groupBy({ by: ["status"], where: { merchantId: mid }, _count: true });
+  const grouped = await prisma().failedPayment.groupBy({ by: ["status"], where: sc.payments, _count: true });
   const count = (s: string) => grouped.find((g) => g.status === s)?._count ?? 0;
   let items = rows.map((r) => {
     const p = toPayment(r);
@@ -140,8 +141,8 @@ export async function livePayments(q: { status?: string; category?: string; sear
 }
 
 async function loadRow(id: string) {
-  const mid = await merchantId();
-  return prisma().failedPayment.findFirst({ where: { id, merchantId: mid }, include: paymentInclude });
+  const sc = await accountScope();
+  return prisma().failedPayment.findFirst({ where: { id, ...sc.payments }, include: paymentInclude });
 }
 
 export async function livePayment(id: string) {
@@ -193,14 +194,15 @@ export async function livePreview(id: string) {
 /* --------------------------------- Overview --------------------------------- */
 
 export async function liveOverview(range: string): Promise<OverviewData> {
-  const mid = await merchantId();
+  const sc = await accountScope();
+  const mid = sc.merchantId;
   const db = prisma();
   const days = range === "7d" ? 7 : range === "90d" ? 90 : 30;
   const now = Date.now();
   const from = now - days * DAY;
   const prevFrom = from - days * DAY;
   const rows = await db.failedPayment.findMany({
-    where: { merchantId: mid, OR: [{ failedAt: { gte: new Date(prevFrom) } }, { recoveredAt: { gte: new Date(prevFrom) } }, { status: { in: ["active", "paused"] } }] },
+    where: { ...sc.payments, OR: [{ failedAt: { gte: new Date(prevFrom) } }, { recoveredAt: { gte: new Date(prevFrom) } }, { status: { in: ["active", "paused"] } }] },
     select: { id: true, amountMinor: true, currency: true, status: true, failedAt: true, recoveredAt: true, recoveredBy: true, declineCode: true, declineCategory: true, customer: { select: { name: true, email: true } } },
   });
   const usd = (r: (typeof rows)[number]) => usdCents(r.amountMinor, r.currency);
@@ -230,13 +232,13 @@ export async function liveOverview(range: string): Promise<OverviewData> {
     codeMap.set(r.declineCode, m);
   }
   const events = await db.paymentEvent.findMany({
-    where: { failedPayment: { merchantId: mid }, type: { in: ["recovered", "retry", "email", "sms", "whatsapp", "clicked", "webhook", "lost", "review"] } },
+    where: { failedPayment: sc.payments, type: { in: ["recovered", "retry", "email", "sms", "whatsapp", "clicked", "webhook", "lost", "review"] } },
     orderBy: { at: "desc" },
     take: 14,
     include: { failedPayment: { select: { id: true, amountMinor: true, currency: true, customer: { select: { name: true, email: true } } } } },
   });
   const upcoming = await db.scheduledJob.findMany({
-    where: { status: "scheduled", awaitingReviewId: null, failedPayment: { merchantId: mid, status: "active" } },
+    where: { status: "scheduled", awaitingReviewId: null, failedPayment: { ...sc.payments, status: "active" } },
     orderBy: { runAt: "asc" },
     take: 8,
     include: { failedPayment: { select: { id: true, amountMinor: true, currency: true, customer: { select: { name: true, email: true } } } } },
@@ -271,11 +273,13 @@ export async function liveOverview(range: string): Promise<OverviewData> {
 /* ---------------------------------- Reviews --------------------------------- */
 
 export async function liveReviews(status: string) {
-  const mid = await merchantId();
+  const sc = await accountScope();
+  const mid = sc.merchantId;
   const db = prisma();
-  const grouped = await db.review.groupBy({ by: ["status"], where: { merchantId: mid }, _count: true });
+  const mine = { merchantId: mid, failedPayment: { accountId: sc.accountId } };
+  const grouped = await db.review.groupBy({ by: ["status"], where: mine, _count: true });
   const count = (s: string) => grouped.find((g) => g.status === s)?._count ?? 0;
-  const where: Prisma.ReviewWhereInput = { merchantId: mid, ...(status === "all" ? {} : { status: (status || "pending") as ReviewRow["status"] }) };
+  const where: Prisma.ReviewWhereInput = { ...mine, ...(status === "all" ? {} : { status: (status || "pending") as ReviewRow["status"] }) };
   const rows = await db.review.findMany({ where, include: { failedPayment: { include: { customer: true } } }, orderBy: status === "pending" ? { riskScore: "desc" } : { createdAt: "desc" }, take: 200 });
   return {
     counts: { pending: count("pending"), approved: count("approved"), rejected: count("rejected"), expired: count("expired"), all: grouped.reduce((a, g) => a + g._count, 0) },
@@ -286,8 +290,8 @@ export async function liveReviews(status: string) {
 export async function liveReviewAct(id: string, body: { action: "approve" | "reject"; alternative?: number; note?: string }) {
   await requireWriter();
   const actor = (await requireMerchant()).user.name;
-  const mid = await merchantId();
-  const r = await prisma().review.findFirst({ where: { id, merchantId: mid } });
+  const sc = await accountScope();
+  const r = await prisma().review.findFirst({ where: { id, merchantId: sc.merchantId, failedPayment: { accountId: sc.accountId } } });
   if (!r) throw new Error("Review not found");
   const message = body.action === "approve" ? await approveReview(id, actor, body.note) : await rejectReview(id, actor, body.alternative, body.note);
   const review = await prisma().review.findUniqueOrThrow({ where: { id }, include: { failedPayment: { include: { customer: true } } } });
@@ -297,8 +301,8 @@ export async function liveReviewAct(id: string, body: { action: "approve" | "rej
 /* --------------------------------- Webhooks --------------------------------- */
 
 export async function liveWebhooks(): Promise<WebhookEvent[]> {
-  const mid = await merchantId();
-  const rows = await prisma().webhookEvent.findMany({ where: { OR: [{ merchantId: mid }, { merchantId: null }] }, orderBy: { receivedAt: "desc" }, take: 200 });
+  const sc = await accountScope();
+  const rows = await prisma().webhookEvent.findMany({ where: { merchantId: sc.merchantId, accountId: sc.accountId }, orderBy: { receivedAt: "desc" }, take: 200 });
   return rows.map((w) => ({
     id: w.id,
     provider: w.provider,
@@ -313,8 +317,8 @@ export async function liveWebhooks(): Promise<WebhookEvent[]> {
 
 export async function liveReplay(id: string): Promise<WebhookEvent> {
   await requireWriter();
-  const mid = await merchantId();
-  const w = await prisma().webhookEvent.findFirstOrThrow({ where: { id, merchantId: mid } });
+  const sc = await accountScope();
+  const w = await prisma().webhookEvent.findFirstOrThrow({ where: { id, merchantId: sc.merchantId, accountId: sc.accountId } });
   const r = await ingestStripeEvent(w.payload as unknown as Stripe.Event);
   return { id: `${w.id}_replay`, provider: w.provider, externalId: w.externalEventId, type: w.type, receivedAt: new Date().toISOString(), status: r.status === "duplicate" ? "duplicate" : r.status === "failed" ? "failed" : "processed", latencyMs: 1, payload: { result: r.detail } };
 }
@@ -346,6 +350,10 @@ export async function liveSimulate(input: { declineCode: string; amount: number;
       },
     },
   } as unknown as Stripe.Event;
+  // Simulated events belong to the connected account, like real ones.
+  const conn = await prisma().connection.findFirst({ where: { merchantId: await merchantId(), provider: "stripe", status: "active" }, orderBy: { connectedAt: "desc" } });
+  if (!conn) throw new HttpError("Connect Stripe before simulating a failure.", 400);
+  if (conn.externalAccountId !== "self") (event as { account?: string }).account = conn.externalAccountId;
   const r = await ingestStripeEvent(event);
   if (!r.paymentId) throw new Error(r.detail);
   const payment = await livePayment(r.paymentId);

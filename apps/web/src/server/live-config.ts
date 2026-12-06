@@ -4,6 +4,7 @@ import { prisma, type Prisma } from "@retryhawk/db";
 import { appUrl, ensureDefaultTemplates, readPolicy, readSettings, sendMessage, type MerchantSettings } from "@retryhawk/recovery";
 import type { AuditLog, DeclineCategory, Sequence, SequenceStep, Settings, Template } from "@/lib/types";
 import { requireMerchant, requireWriter } from "./session";
+import { accountScope } from "./scope";
 
 // Live (database) versions of the configuration screens: sequences,
 // templates, settings and the audit log. Same shapes as the demo store, so
@@ -31,8 +32,9 @@ const must = (ok: unknown, message: string) => {
 
 type SeqRow = Prisma.SequenceGetPayload<object>;
 
-async function sequenceStats(merchantId: string) {
-  const rows = await prisma().failedPayment.groupBy({ by: ["sequenceId", "status"], where: { merchantId }, _count: true, _sum: { recoveredAmountMinor: true } });
+async function sequenceStats(_merchantId: string) {
+  const sc = await accountScope();
+  const rows = await prisma().failedPayment.groupBy({ by: ["sequenceId", "status"], where: sc.payments, _count: true, _sum: { recoveredAmountMinor: true } });
   const map = new Map<string, Sequence["stats"]>();
   for (const r of rows) {
     if (!r.sequenceId) continue;

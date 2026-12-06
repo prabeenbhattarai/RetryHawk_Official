@@ -200,6 +200,9 @@ model Customer {
 model FailedPayment {
   id                        String          @id @default(cuid())
   merchantId                String
+  /// The billing account this payment belongs to (Stripe account id, or "self" for the
+  /// platform's own account). The dashboard and engine only see the connected account.
+  accountId                 String
   customerId                String
   provider                  Provider
   externalInvoiceId         String
@@ -246,6 +249,7 @@ model FailedPayment {
 
   /// One recovery per invoice: re-delivered webhooks can't create duplicates
   @@unique([merchantId, provider, externalInvoiceId])
+  @@index([merchantId, accountId, status])
   @@index([merchantId, status])
   @@index([merchantId, failedAt])
   @@index([status, lockedUntil])
@@ -376,6 +380,8 @@ model Review {
 model WebhookEvent {
   id              String        @id @default(cuid())
   merchantId      String?
+  /// Stripe account the event came from ("self" for the platform account).
+  accountId       String?
   provider        Provider
   externalEventId String
   type            String
@@ -391,6 +397,7 @@ model WebhookEvent {
   /// Idempotency: the same provider event is stored once
   @@unique([provider, externalEventId])
   @@index([merchantId, receivedAt])
+  @@index([merchantId, accountId, receivedAt])
 }
 
 model AuditLog {
@@ -466,6 +473,7 @@ model StripeSnapshot {
 model MetricDaily {
   id           String   @id @default(cuid())
   merchantId   String
+  accountId    String
   day          DateTime @db.Date
   currency     String
   mrrMinor     Int
@@ -474,7 +482,7 @@ model MetricDaily {
   successRate  Float
   merchant     Merchant @relation(fields: [merchantId], references: [id], onDelete: Cascade)
 
-  @@unique([merchantId, day])
+  @@unique([merchantId, accountId, day])
 }
 
 /// Fixed-window request counters for abuse protection (sign-in, sign-up, codes, contact form).

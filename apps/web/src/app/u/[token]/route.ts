@@ -23,13 +23,15 @@ export async function GET(req: Request, { params }: { params: Promise<{ token: s
   if (messageId) await db.message.updateMany({ where: { id: messageId, failedPaymentId: p.id, clickedAt: null }, data: { clickedAt: new Date() } });
   await db.paymentEvent.create({ data: { failedPaymentId: p.id, type: "clicked", title: "Customer opened the update link", result: "info", actor: "Customer" } });
 
-  const connection = await db.connection.findFirst({ where: { merchantId: p.merchantId, provider: p.provider } });
+  // The payment's own billing account, only while it's connected.
+  const connection = await db.connection.findFirst({ where: { merchantId: p.merchantId, provider: p.provider, externalAccountId: p.accountId, status: "active" } });
+  if (!connection) return page("This link has expired", "Please contact support for a new link.", 404);
   const customer = p.customer.externalId;
   if (isDryRunFor(p.merchant)) {
     return page("Dry run", `In live mode this opens the Stripe ${p.declineCategory === "AUTH_REQUIRED" ? "invoice page to confirm the payment" : "Billing Portal to update the card"} for customer ${customer}. Add STRIPE_SECRET_KEY to turn it on.`);
   }
   try {
-    const url = await customerDestination(connection?.externalAccountId ?? "self", {
+    const url = await customerDestination(connection.externalAccountId, {
       invoiceId: p.externalInvoiceId,
       customerId: customer,
       needsAuth: p.declineCategory === "AUTH_REQUIRED",

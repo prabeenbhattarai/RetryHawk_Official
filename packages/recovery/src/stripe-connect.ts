@@ -61,6 +61,16 @@ export async function completeConnect(merchantId: string, code: string) {
     update: { merchantId, status: "active", livemode: !!token.livemode, scopes: token.scope ?? null, connectedAt: new Date() },
     create: { merchantId, provider: "stripe", externalAccountId: accountId, status: "active", livemode: !!token.livemode, scopes: token.scope ?? null },
   });
+  // One billing account at a time: any other Stripe account this company had connected
+  // is replaced (and RetryHawk's access to it revoked), so their data never mixes.
+  const others = await db.connection.findMany({ where: { merchantId, provider: "stripe", status: "active", NOT: { id: connection.id } } });
+  for (const o of others) {
+    if (o.externalAccountId !== "self" && process.env.STRIPE_CONNECT_CLIENT_ID) {
+      await s.oauth.deauthorize({ client_id: process.env.STRIPE_CONNECT_CLIENT_ID, stripe_user_id: o.externalAccountId }).catch(() => null);
+    }
+    await db.connection.update({ where: { id: o.id }, data: { status: "replaced" } });
+    await db.auditLog.create({ data: { merchantId, actor: "Owner", action: "integration.replaced", entity: "connection", entityId: o.id, meta: `Stripe ${o.externalAccountId} replaced by ${accountId}` } });
+  }
   await db.auditLog.create({ data: { merchantId, actor: "Owner", action: "integration.connected", entity: "connection", entityId: connection.id, meta: `Stripe ${accountId} (${token.livemode ? "live" : "test"} mode)` } });
   return connection;
 }

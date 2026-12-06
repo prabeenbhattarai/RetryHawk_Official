@@ -9,14 +9,16 @@ import { seedIntegrations } from "@/lib/mock/seed";
 import type { Card, ExpiringCard, Integration } from "@/lib/types";
 import { paymentInclude, toPayment, usdCents } from "./live";
 import { HttpError, requireMerchant, requireWriter } from "./session";
+import { accountScope } from "./scope";
 
 // Real-data versions of Reports, Integrations, Pre-dunning, search and CSV export,
 // all scoped to the signed-in user's company.
 
 const DAY = 86_400_000;
 
-async function loadPayments(merchantId: string) {
-  const rows = await prisma().failedPayment.findMany({ where: { merchantId }, include: paymentInclude, orderBy: { failedAt: "desc" }, take: 5000 });
+async function loadPayments() {
+  const sc = await accountScope();
+  const rows = await prisma().failedPayment.findMany({ where: sc.payments, include: paymentInclude, orderBy: { failedAt: "desc" }, take: 5000 });
   return rows.map(toPayment);
 }
 
@@ -24,12 +26,12 @@ async function loadPayments(merchantId: string) {
 
 export async function liveReports() {
   const { merchant } = await requireMerchant();
-  return buildReports(await loadPayments(merchant.id), usdCents);
+  return buildReports(await loadPayments(), usdCents);
 }
 
 export async function liveExportCsv() {
   const { merchant } = await requireMerchant();
-  const ps = await loadPayments(merchant.id);
+  const ps = await loadPayments();
   const rows = [
     ["payment_id", "invoice_id", "customer", "email", "country", "plan", "amount", "currency", "amount_usd", "decline_code", "category", "status", "failed_at", "recovered_at", "recovered_by"],
     ...ps.map((p) => [
@@ -43,11 +45,11 @@ export async function liveExportCsv() {
 /* ---------------------------------- Search ---------------------------------- */
 
 export async function liveSearch(q: string) {
-  const { merchant } = await requireMerchant();
+  const sc = await accountScope();
   if (!q) return { payments: [] };
   const rows = await prisma().failedPayment.findMany({
     where: {
-      merchantId: merchant.id,
+      ...sc.payments,
       OR: [
         { externalInvoiceId: { contains: q, mode: "insensitive" } },
         { customer: { OR: [{ name: { contains: q, mode: "insensitive" } }, { email: { contains: q, mode: "insensitive" } }] } },

@@ -1,7 +1,7 @@
 import "server-only";
 import { prisma } from "@retryhawk/db";
 import { recoveryMode } from "./recovery-mode";
-import { requireMerchant } from "./session";
+import { accountScope } from "./scope";
 import { usdCents } from "./live";
 
 // "What is RetryHawk doing right now" for one company: work in progress, the next
@@ -10,12 +10,13 @@ import { usdCents } from "./live";
 const CRON_MINUTES = 5;
 
 export async function liveActivity() {
-  const { merchant } = await requireMerchant();
+  const sc = await accountScope();
+  const merchant = { id: sc.merchantId };
   const db = prisma();
   const now = new Date();
   const startOfDay = new Date(now);
   startOfDay.setUTCHours(0, 0, 0, 0);
-  const active = { merchantId: merchant.id, status: "active" as const };
+  const active = { ...sc.payments, status: "active" as const };
 
   const [mode, running, upNext, dueNow, scheduled, waiting, recent, doneToday, inRecovery, lastEngine] = await Promise.all([
     recoveryMode(),
@@ -28,11 +29,11 @@ export async function liveActivity() {
     }),
     db.scheduledJob.count({ where: { status: "scheduled", awaitingReviewId: null, runAt: { lte: now }, failedPayment: active } }),
     db.scheduledJob.count({ where: { status: "scheduled", failedPayment: active } }),
-    db.review.findMany({ where: { merchantId: merchant.id, status: "pending" }, orderBy: { createdAt: "asc" }, take: 10, include: { failedPayment: { include: { customer: true } } } }),
-    db.paymentEvent.findMany({ where: { failedPayment: { merchantId: merchant.id } }, orderBy: { at: "desc" }, take: 50, include: { failedPayment: { include: { customer: true } } } }),
-    db.paymentEvent.count({ where: { failedPayment: { merchantId: merchant.id }, at: { gte: startOfDay }, type: { in: ["retry", "email", "sms", "whatsapp", "recovered"] } } }),
+    db.review.findMany({ where: { merchantId: merchant.id, status: "pending", failedPayment: { accountId: sc.accountId } }, orderBy: { createdAt: "asc" }, take: 10, include: { failedPayment: { include: { customer: true } } } }),
+    db.paymentEvent.findMany({ where: { failedPayment: sc.payments }, orderBy: { at: "desc" }, take: 50, include: { failedPayment: { include: { customer: true } } } }),
+    db.paymentEvent.count({ where: { failedPayment: sc.payments, at: { gte: startOfDay }, type: { in: ["retry", "email", "sms", "whatsapp", "recovered"] } } }),
     db.failedPayment.count({ where: active }),
-    db.paymentEvent.findFirst({ where: { failedPayment: { merchantId: merchant.id }, actor: "Engine" }, orderBy: { at: "desc" }, select: { at: true } }),
+    db.paymentEvent.findFirst({ where: { failedPayment: sc.payments, actor: "Engine" }, orderBy: { at: "desc" }, select: { at: true } }),
   ]);
 
   const who = (c: { name: string | null; email: string | null; externalId: string }) => c.name ?? c.email ?? c.externalId;

@@ -31,7 +31,7 @@ async function failed(opts: { code?: string; amount?: number; failedAt?: Date; e
   const plan = buildPlan({ failedAt, declineCode: code, timezone: "America/New_York" }, DEFAULT_SEQUENCE_STEPS);
   return db.failedPayment.create({
     data: {
-      merchantId: MERCHANT, customerId: customer.id, provider: "stripe", externalInvoiceId: `in_${n}`, externalSubscriptionId: `sub_${n}`,
+      merchantId: MERCHANT, accountId: "self", customerId: customer.id, provider: "stripe", externalInvoiceId: `in_${n}`, externalSubscriptionId: `sub_${n}`,
       amountMinor: opts.amount ?? 4900, currency: "USD", declineCode: code, declineCategory: classifyDecline(code).category,
       cardBrand: "visa", cardLast4: "4242", cardExpMonth: 8, cardExpYear: 2029, failedAt, sequenceId: "seq_test",
       jobs: { create: plan.map((j) => ({ stepId: j.stepId, type: j.type, label: j.label, runAt: j.runAt, smart: !!j.smart, templateKey: j.templateId ?? null })) },
@@ -230,6 +230,30 @@ describe("practice mode", () => {
     expect(await db.message.count({ where: { failedPaymentId: p.id } })).toBe(0);
 
     await db.merchant.update({ where: { id: MERCHANT }, data: { dryRun: false } });
+    const again = await runDue({ asOf: FAR, simulate: true });
+    expect(again.results.find((r) => r.paymentId === p.id)).toBeDefined();
+  });
+});
+
+describe("separate Stripe accounts", () => {
+  beforeEach(reset);
+
+  it("never runs a payment from an account that isn't the connected one", async () => {
+    const p = await failed(); // belongs to account "self"
+    const FAR = new Date(p.failedAt.getTime() + 60 * 86_400_000);
+    // The company switched to another Stripe account: "self" is replaced, acct_other is active.
+    await db.connection.updateMany({ where: { merchantId: MERCHANT }, data: { status: "replaced" } });
+    await db.connection.create({ data: { merchantId: MERCHANT, provider: "stripe", externalAccountId: "acct_other", status: "active" } });
+
+    const s = await runDue({ asOf: FAR, simulate: true });
+    expect(s.results.find((r) => r.paymentId === p.id)).toBeUndefined();
+    expect(await runNextStep(p.id, { asOf: FAR, simulate: true })).toBe("skipped: billing account disconnected");
+    await expect(manualAction(p.id, { action: "retry_now" }, "Owner")).rejects.toThrow(/disconnected/);
+    expect(await db.retryAttempt.count({ where: { failedPaymentId: p.id } })).toBe(0);
+
+    // Reconnecting the original account brings its work back.
+    await db.connection.updateMany({ where: { merchantId: MERCHANT, externalAccountId: "acct_other" }, data: { status: "replaced" } });
+    await db.connection.updateMany({ where: { merchantId: MERCHANT, externalAccountId: "self" }, data: { status: "active" } });
     const again = await runDue({ asOf: FAR, simulate: true });
     expect(again.results.find((r) => r.paymentId === p.id)).toBeDefined();
   });
