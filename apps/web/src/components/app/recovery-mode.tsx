@@ -49,27 +49,30 @@ export function PracticeBanner() {
 
   return (
     <>
-      <div className="mb-5 overflow-hidden rounded-2xl border border-amber/35 bg-amber-soft">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
-          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-amber/20 text-[#8a5a0c]">
+      <div className="dots-dark relative mb-5 overflow-hidden rounded-2xl bg-night text-white shadow-pop">
+        <div className="pointer-events-none absolute -top-16 -right-10 size-48 rounded-full bg-revive/15 blur-3xl" />
+        <div className="relative flex flex-wrap items-center gap-x-4 gap-y-3 px-5 py-4">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-revive/15 text-revive">
             <FlaskConical className="size-5" />
           </span>
-          <div className="min-w-[260px] flex-1 text-[13px] text-[#5a3b06]">
-            <div className="text-[15px] font-semibold text-[#3d2804]">You&apos;re in practice mode (dry run)</div>
-            RetryHawk has loaded your Stripe data and planned {data.planned ? <b>{data.planned} recovery steps</b> : "recovery"}, but it isn&apos;t working yet: no cards are charged and no customers are contacted. Start recovery when you&apos;re happy with the plan.
+          <div className="min-w-[260px] flex-1 text-[13px] text-white/70">
+            <div className="text-[15px] font-semibold text-white">
+              You&apos;re in practice mode <span className="ml-1 rounded-full bg-revive/15 px-2 py-0.5 align-middle text-[10px] font-bold tracking-wide text-revive uppercase">Dry run</span>
+            </div>
+            RetryHawk has loaded your Stripe data and planned {data.planned ? <b className="text-white">{data.planned} recovery steps</b> : "recovery"}, but it isn&apos;t working yet: no cards are charged and no customers are contacted. Start recovery when you&apos;re happy with the plan.
           </div>
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Link href="/dashboard/activity">
-              <Button variant="secondary" size="sm" icon={<Activity className="size-3.5" />}>
+              <Button variant="dark" size="sm" icon={<Activity className="size-3.5" />}>
                 See what it will do
               </Button>
             </Link>
             {data.canSwitch ? (
-              <Button size="sm" icon={<Play className="size-3.5" />} onClick={() => setConfirm(true)}>
+              <Button variant="revive" size="sm" icon={<Play className="size-3.5" />} onClick={() => setConfirm(true)}>
                 Start recovering
               </Button>
             ) : (
-              <span className="text-[12px] text-[#6b4708]">Ask the account owner to start recovery.</span>
+              <span className="text-[12px] text-white/60">Ask the account owner to start recovery.</span>
             )}
           </div>
         </div>
