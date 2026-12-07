@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@retryhawk/db";
-import { computeStripeMetrics, stripe, stripeAccountOpts, toInvoiceLite, toSubLite, type StripeMetrics } from "@retryhawk/recovery";
+import { computeStripeMetrics, stripe, stripeAccountOpts, toInvoiceLite, toRefundLite, toSubLite, type StripeMetrics } from "@retryhawk/recovery";
 import { requireMerchant } from "./session";
 
 // The connected Stripe account's business overview: MRR, revenue, subscriptions,
@@ -75,11 +75,26 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
   try {
     const req = stripeAccountOpts(conn.externalAccountId);
     const since = Math.floor(Date.now() / 1000) - 400 * 86_400; // a little over a year
-    const [subs, invoices] = await Promise.all([
-      s.subscriptions.list({ status: "all", limit: 100 }, req).autoPagingToArray({ limit: MAX_SUBS }),
+    // Same definitions as Stripe's billing analytics: coupons and discounts, refunds,
+    // and the account's own time zone and currency.
+    const [subs, invoices, refunds, coupons, account] = await Promise.all([
+      s.subscriptions.list({ status: "all", limit: 100, expand: ["data.discounts", "data.items.data.discounts"] }, req).autoPagingToArray({ limit: MAX_SUBS }),
       s.invoices.list({ created: { gte: since }, limit: 100 }, req).autoPagingToArray({ limit: MAX_INVOICES }),
+      s.refunds.list({ created: { gte: since }, limit: 100 }, req).autoPagingToArray({ limit: MAX_INVOICES }).catch(() => []),
+      s.coupons.list({ limit: 100 }, req).autoPagingToArray({ limit: 1000 }).catch(() => []),
+      (conn.externalAccountId === "self" ? s.accounts.retrieveCurrent() : s.accounts.retrieve(conn.externalAccountId)).catch(() => null),
     ]);
-    const metrics = computeStripeMetrics(subs.map(toSubLite), invoices.map(toInvoiceLite));
+    const couponById = new Map(coupons.map((c) => [c.id, c]));
+    const metrics = computeStripeMetrics(
+      subs.map((x) => toSubLite(x, (id) => couponById.get(id))),
+      invoices.map(toInvoiceLite),
+      Date.now(),
+      {
+        refunds: refunds.map(toRefundLite).filter((r): r is NonNullable<typeof r> => !!r),
+        timeZone: account?.settings?.dashboard?.timezone ?? undefined,
+        currency: account?.default_currency ?? undefined,
+      },
+    );
     const snap: Snapshot = { metrics, truncated: subs.length >= MAX_SUBS || invoices.length >= MAX_INVOICES };
     const computedAt = new Date();
     const day = new Date(computedAt.toISOString().slice(0, 10));

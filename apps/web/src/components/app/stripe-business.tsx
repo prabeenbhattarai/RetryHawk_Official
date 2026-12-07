@@ -12,6 +12,7 @@ import { ago, delta, money, pct } from "@/lib/format";
 
 type Metrics = {
   currency: string;
+  timeZone?: string;
   mixedCurrencies: boolean;
   mrr: number;
   mrrPrev30: number;
@@ -97,12 +98,12 @@ export function StripeBusiness() {
 
       {/* Headline numbers */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Tile label="MRR" value={fmt(m.mrr)} delta={delta(m.mrr, m.mrrPrev30)} sub="vs 30 days ago" strong />
-        <Tile label="ARR" value={fmt(m.arr)} sub="MRR × 12" />
-        <Tile label="Revenue · 30 days" value={fmt(m.revenue30)} delta={delta(m.revenue30, m.revenuePrev30)} sub="vs previous 30 days" />
+        <Tile label="MRR" value={fmt(m.mrr)} delta={delta(m.mrr, m.mrrPrev30)} sub="vs 30 days ago" strong hint="Monthly recurring revenue: active and past-due subscriptions (not trials), after coupons and discounts, excluding tax. Usage-based plans use their latest invoice." />
+        <Tile label="ARR" value={fmt(m.arr)} sub="MRR × 12" hint="Annual run rate: MRR × 12." />
+        <Tile label="Revenue · 30 days" value={fmt(m.revenue30)} delta={delta(m.revenue30, m.revenuePrev30)} sub="vs previous 30 days" hint="Paid subscription invoices in the last 30 days, excluding tax, minus refunds. One-off payments outside invoices aren't included." />
         <Tile label="Active subscriptions" value={String(m.activeSubscriptions)} sub={[m.trialing && `${m.trialing} trialing`, m.pastDue && `${m.pastDue} past due`].filter(Boolean).join(" · ") || `${m.newSubscriptions30} new in 30 days`} />
         <Tile label="Paid first time · 90 days" value={p.attempted ? pct(p.successRate, 0) : "–"} sub={p.attempted ? `${p.failed} of ${p.attempted} charges failed` : "No charges yet"} />
-        <Tile label="Churn · 30 days" value={pct(m.churnRate30, 1)} invert delta={undefined} sub={`${m.churned30} cancelled`} />
+        <Tile label="Churn · 30 days" value={pct(m.churnRate30, 1)} invert delta={undefined} sub={`${m.churned30} cancelled`} hint="Subscriptions that ended in the last 30 days, out of those billing 30 days ago." />
       </div>
 
       {/* Trends */}
@@ -146,6 +147,7 @@ export function StripeBusiness() {
 
       <p className="mt-2 text-[11px] text-faint">
         {m.trackingSince ? `Stripe history from ${new Date(m.trackingSince).toLocaleDateString("en-US", { month: "long", year: "numeric" })}. ` : "No Stripe history yet. "}
+        Calculated like Stripe&apos;s billing analytics: MRR after coupons and without tax, revenue without tax and net of refunds, months in {m.timeZone && m.timeZone !== "UTC" ? m.timeZone.replace(/_/g, " ") : "UTC"} time. Hover a number for its definition.{" "}
         {m.mixedCurrencies && `Shown in ${cur}; other currencies converted at approximate rates. `}
         {data.truncated && "Very large account: the newest 5,000 subscriptions and 10,000 invoices are included."}
       </p>
@@ -176,10 +178,13 @@ export function StripeBusiness() {
   );
 }
 
-function Tile({ label, value, sub, delta: d, invert, strong }: { label: string; value: string; sub?: string; delta?: number; invert?: boolean; strong?: boolean }) {
+function Tile({ label, value, sub, delta: d, invert, strong, hint }: { label: string; value: string; sub?: string; delta?: number; invert?: boolean; strong?: boolean; hint?: string }) {
   return (
-    <Card className={cn("p-4", strong && "border-forest/25")}>
-      <div className="text-[11px] font-medium text-muted">{label}</div>
+    <Card className={cn("p-4", strong && "border-forest/25")} title={hint}>
+      <div className="flex items-center gap-1 text-[11px] font-medium text-muted">
+        {label}
+        {hint && <span className="grid size-3.5 place-items-center rounded-full border border-line-2 text-[8px] text-faint">i</span>}
+      </div>
       <div className="mt-1.5 flex items-baseline gap-2">
         <span className="font-display text-[26px] leading-none tracking-tight text-ink num">{value}</span>
         {d !== undefined && Number.isFinite(d) && <Delta value={d} invert={invert} />}

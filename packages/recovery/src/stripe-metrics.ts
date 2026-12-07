@@ -1,5 +1,5 @@
 import type Stripe from "stripe";
-import { ZERO_DECIMAL, approxUsd } from "@retryhawk/core";
+import { ZERO_DECIMAL, approxUsd, localParts, zonedToUtc } from "@retryhawk/core";
 
 // Business metrics for a connected Stripe account: MRR, revenue, subscriptions,
 // churn and payment health. Pure functions over a light copy of Stripe's
@@ -8,6 +8,14 @@ import { ZERO_DECIMAL, approxUsd } from "@retryhawk/core";
 // History is rebuilt from Stripe's records (subscription start and end dates,
 // paid and failed invoices), so a merchant who connects today still sees the
 // last 12 months, not an empty chart.
+//
+// Definitions follow Stripe's billing analytics:
+//  - MRR: active and past-due subscriptions (not trials), after coupons and
+//    discounts active at that moment, excluding tax. Usage-based and tiered
+//    subscriptions use their latest invoice (net of discounts, excluding tax).
+//  - Revenue: paid subscription invoices excluding tax, minus refunds.
+//  - Months are calendar months in the Stripe account's time zone, amounts in its
+//    default currency (others converted at approximate rates).
 
 export interface SubLite {
   id: string;
@@ -23,6 +31,26 @@ export interface SubLite {
   periodAmount: number;
   /** The same amount normalised to one month. */
   monthlyAmount: number;
+  /** Coupons on the subscription (and its items), with when they apply. */
+  discounts?: DiscountLite[];
+  /** Metered or tiered prices: no fixed amount, so MRR comes from the latest invoice. */
+  usageBased?: boolean;
+  /** Length of one billing period in months (1 monthly, 12 yearly). */
+  monthsPerPeriod?: number;
+}
+
+export interface DiscountLite {
+  percentOff: number | null;
+  /** Fixed amount off each invoice, minor units of the subscription's currency. */
+  amountOff: number | null;
+  start: number | null;
+  end: number | null;
+}
+
+export interface RefundLite {
+  amount: number;
+  currency: string;
+  created: number;
 }
 
 export interface InvoiceLite {
@@ -35,6 +63,13 @@ export interface InvoiceLite {
   currency: string;
   attemptCount: number;
   paidAt: number | null;
+  subscription?: string | null;
+  /** Tax on the invoice (total minus total excluding tax). */
+  tax?: number;
+  /** Total after discounts, excluding tax: what usage-based MRR is read from. */
+  totalExcludingTax?: number | null;
+  periodStart?: number | null;
+  periodEnd?: number | null;
 }
 
 const DAY = 86_400;
@@ -44,17 +79,46 @@ const BILLABLE = new Set(["active", "past_due"]);
 
 const customerId = (c: string | Stripe.Customer | Stripe.DeletedCustomer | null) => (typeof c === "string" ? c : (c?.id ?? ""));
 
-export function toSubLite(s: Stripe.Subscription): SubLite {
+type CouponLike = { percent_off?: number | null; amount_off?: number | null };
+export type CouponLookup = (id: string) => CouponLike | undefined;
+
+/** A coupon from an expanded Stripe discount (older API: discount.coupon; newer: discount.source.coupon, often just an id). */
+function discountLite(d: unknown, lookup?: CouponLookup): DiscountLite | null {
+  if (!d || typeof d === "string") return null;
+  const x = d as { start?: number | null; end?: number | null; coupon?: unknown; source?: { coupon?: unknown } };
+  const raw = (x.coupon ?? x.source?.coupon) as CouponLike | string | undefined;
+  const coupon = typeof raw === "string" ? lookup?.(raw) : raw;
+  if (!coupon) return null;
+  if (!coupon.percent_off && !coupon.amount_off) return null;
+  return { percentOff: coupon.percent_off ?? null, amountOff: coupon.amount_off ?? null, start: x.start ?? null, end: x.end ?? null };
+}
+
+export function toSubLite(s: Stripe.Subscription, coupons?: CouponLookup): SubLite {
   let period = 0;
   let monthly = 0;
-  for (const it of s.items.data) {
-    const r = it.price.recurring;
-    if (!r) continue;
-    const amount = (it.price.unit_amount ?? 0) * (it.quantity ?? 1);
-    const months = r.interval === "year" ? 12 : r.interval === "month" ? 1 : r.interval === "week" ? 12 / 52 : 1 / 30;
-    period += amount;
-    monthly += amount / (months * (r.interval_count || 1));
+  let usageBased = false;
+  let monthsPerPeriod = 1;
+  const discounts: DiscountLite[] = [];
+  for (const d of (s as { discounts?: unknown[] }).discounts ?? []) {
+    const l = discountLite(d, coupons);
+    if (l) discounts.push(l);
   }
+  s.items.data.forEach((it, idx) => {
+    const r = it.price.recurring;
+    if (!r) return;
+    if (r.usage_type === "metered" || it.price.unit_amount == null) usageBased = true;
+    const amount = (it.price.unit_amount ?? 0) * (it.quantity ?? 1);
+    const months = (r.interval === "year" ? 12 : r.interval === "month" ? 1 : r.interval === "week" ? 12 / 52 : 1 / 30) * (r.interval_count || 1);
+    if (idx === 0) monthsPerPeriod = months;
+    period += amount;
+    monthly += amount / months;
+    for (const d of (it as { discounts?: unknown[] }).discounts ?? []) {
+      const l = discountLite(d, coupons);
+      // Item-level percent discounts only apply to that item: scale them to the subscription.
+      if (l?.percentOff && amount > 0) discounts.push({ ...l, percentOff: null, amountOff: Math.round((amount * l.percentOff) / 100) });
+      else if (l) discounts.push(l);
+    }
+  });
   const periodEnds = s.items.data.map((it) => (it as { current_period_end?: number }).current_period_end).filter((n): n is number => typeof n === "number");
   return {
     id: s.id,
@@ -68,6 +132,9 @@ export function toSubLite(s: Stripe.Subscription): SubLite {
     currency: s.currency.toUpperCase(),
     periodAmount: Math.round(period),
     monthlyAmount: Math.round(monthly),
+    discounts,
+    usageBased,
+    monthsPerPeriod,
   };
 }
 
@@ -82,13 +149,28 @@ export function toInvoiceLite(i: Stripe.Invoice): InvoiceLite {
     currency: i.currency.toUpperCase(),
     attemptCount: i.attempt_count,
     paidAt: i.status_transitions?.paid_at ?? null,
+    subscription: (() => {
+      const sub = i.parent?.subscription_details?.subscription;
+      return typeof sub === "string" ? sub : (sub?.id ?? null);
+    })(),
+    tax: Math.max(0, (i.total ?? 0) - (i.total_excluding_tax ?? i.total ?? 0)),
+    totalExcludingTax: i.total_excluding_tax ?? null,
+    periodStart: i.period_start ?? null,
+    periodEnd: i.period_end ?? null,
   };
+}
+
+export function toRefundLite(r: Stripe.Refund): RefundLite | null {
+  if (r.status !== "succeeded") return null;
+  return { amount: r.amount, currency: r.currency.toUpperCase(), created: r.created };
 }
 
 /* ---------------------------------- Metrics ---------------------------------- */
 
 export interface StripeMetrics {
   currency: string;
+  /** Time zone the calendar months are counted in (the Stripe account's). */
+  timeZone?: string;
   /** True when the account bills in more than one currency; others are converted at approximate rates. */
   mixedCurrencies: boolean;
   mrr: number;
@@ -139,37 +221,88 @@ function billableAt(s: SubLite, t: number) {
   return !["incomplete", "incomplete_expired"].includes(s.status);
 }
 
-const monthKey = (unix: number) => new Date(unix * 1000).toISOString().slice(0, 7);
-
-/** Last day of a month (yyyy-mm) at 23:59:59 UTC, or `now` for the current month. */
-function monthEnd(key: string, now: number) {
-  const [y, m] = key.split("-").map(Number);
-  return Math.min(Date.UTC(y, m, 1) / 1000 - 1, now);
+export interface MetricsOptions {
+  /** Succeeded refunds, subtracted from revenue when they happened. */
+  refunds?: RefundLite[];
+  /** The Stripe account's time zone: months are calendar months there. */
+  timeZone?: string;
+  /** The Stripe account's default currency, used for display. */
+  currency?: string;
 }
 
-export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], nowMs = Date.now()): StripeMetrics {
-  const now = Math.floor(nowMs / 1000);
+/** "2026-12" for a moment, in a time zone. */
+function monthKey(unix: number, tz: string) {
+  const p = localParts(new Date(unix * 1000), tz);
+  return `${p.y}-${String(p.m).padStart(2, "0")}`;
+}
 
-  // Display currency: the one carrying the most recurring revenue (or invoices if no subscriptions).
+/** The last second of a month (yyyy-mm) in a time zone, or `now` for the current month. */
+function monthEnd(key: string, now: number, tz: string) {
+  const [y, m] = key.split("-").map(Number);
+  const next = m === 12 ? { y: y + 1, m: 1 } : { y, m: m + 1 };
+  return Math.min(Math.floor(zonedToUtc(next.y, next.m, 1, 0, 0, tz).getTime() / 1000) - 1, now);
+}
+
+/** Paid amount of an invoice without tax. */
+const paidExTax = (i: InvoiceLite) => Math.max(0, i.amountPaid - (i.tax ?? 0));
+
+export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], nowMs = Date.now(), opts: MetricsOptions = {}): StripeMetrics {
+  const now = Math.floor(nowMs / 1000);
+  const tz = opts.timeZone || "UTC";
+  const refunds = opts.refunds ?? [];
+
+  // Usage-based subscriptions: their invoices, newest first, to read MRR from.
+  const subInvoices = new Map<string, InvoiceLite[]>();
+  for (const i of invoices) {
+    if (!i.subscription || i.status === "void" || i.status === "draft") continue;
+    subInvoices.set(i.subscription, [...(subInvoices.get(i.subscription) ?? []), i]);
+  }
+  for (const list of subInvoices.values()) list.sort((a, b) => b.created - a.created);
+
+  /** One subscription's monthly recurring amount at a moment, after discounts, in its currency. */
+  const monthlyAt = (s: SubLite, t: number) => {
+    if (s.usageBased) {
+      const inv = subInvoices.get(s.id)?.find((i) => i.created <= t);
+      if (!inv) return 0;
+      const amount = inv.totalExcludingTax ?? Math.max(0, inv.amountDue - (inv.tax ?? 0));
+      const days = inv.periodStart && inv.periodEnd && inv.periodEnd > inv.periodStart ? (inv.periodEnd - inv.periodStart) / DAY : 30.44;
+      return Math.max(0, Math.round(amount / Math.max(days / 30.44, 1 / 30)));
+    }
+    let v = s.monthlyAmount;
+    for (const d of s.discounts ?? []) {
+      if ((d.start ?? 0) > t || (d.end !== null && d.end <= t)) continue;
+      if (d.amountOff) v -= d.amountOff / (s.monthsPerPeriod || 1);
+    }
+    for (const d of s.discounts ?? []) {
+      if ((d.start ?? 0) > t || (d.end !== null && d.end <= t)) continue;
+      if (d.percentOff) v *= 1 - d.percentOff / 100;
+    }
+    return Math.max(0, Math.round(v));
+  };
+
+  // Display currency: the account's default, else the one carrying the most recurring revenue.
   const weight = new Map<string, number>();
   for (const s of subs) if (BILLABLE.has(s.status)) weight.set(s.currency, (weight.get(s.currency) ?? 0) + approxUsd(s.monthlyAmount, s.currency));
   if (!weight.size) for (const i of invoices) weight.set(i.currency, (weight.get(i.currency) ?? 0) + approxUsd(i.amountDue, i.currency));
-  const currency = [...weight.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "USD";
-  const all = new Set([...subs.map((s) => s.currency), ...invoices.map((i) => i.currency)]);
+  const currency = opts.currency?.toUpperCase() || ([...weight.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "USD");
+  const all = new Set([...subs.map((s) => s.currency), ...invoices.map((i) => i.currency), currency]);
   const c = (minor: number, from: string) => convertMinor(minor, from, currency);
 
-  const mrrAt = (t: number) => subs.filter((s) => billableAt(s, t)).reduce((a, s) => a + c(s.monthlyAmount, s.currency), 0);
+  const mrrAt = (t: number) => subs.filter((s) => billableAt(s, t)).reduce((a, s) => a + c(monthlyAt(s, t), s.currency), 0);
 
   const live = subs.filter((s) => BILLABLE.has(s.status) && (s.endedAt === null || s.endedAt > now));
-  const mrr = live.filter((s) => s.trialEnd === null || s.trialEnd <= now).reduce((a, s) => a + c(s.monthlyAmount, s.currency), 0);
+  const mrr = live.filter((s) => s.trialEnd === null || s.trialEnd <= now).reduce((a, s) => a + c(monthlyAt(s, now), s.currency), 0);
   const payingCustomers = new Set(live.map((s) => s.customer)).size;
 
   const t30 = now - 30 * DAY;
   const billable30 = subs.filter((s) => billableAt(s, t30));
   const churned30 = subs.filter((s) => s.endedAt !== null && s.endedAt > t30 && s.endedAt <= now && s.created <= s.endedAt).length;
 
+  // Revenue: paid invoices without tax, minus refunds made in the same window.
+  const refundedIn = (from: number, to: number) => refunds.filter((r) => r.created > from && r.created <= to).reduce((a, r) => a + c(r.amount, r.currency), 0);
   const paidIn = (from: number, to: number) =>
-    invoices.filter((i) => i.status === "paid" && i.amountPaid > 0 && (i.paidAt ?? i.created) > from && (i.paidAt ?? i.created) <= to).reduce((a, i) => a + c(i.amountPaid, i.currency), 0);
+    invoices.filter((i) => i.status === "paid" && i.amountPaid > 0 && (i.paidAt ?? i.created) > from && (i.paidAt ?? i.created) <= to).reduce((a, i) => a + c(paidExTax(i), i.currency), 0) -
+    refundedIn(from, to);
 
   // Payment health over 90 days: invoices Stripe tried to charge at least once.
   const t90 = now - 90 * DAY;
@@ -179,19 +312,23 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
   const recovered = failed.filter((i) => i.status === "paid");
   const outstanding = failed.filter((i) => i.status === "open" || i.status === "uncollectible");
 
-  // Twelve months of history, oldest first.
+  // Twelve calendar months in the account's time zone, oldest first.
   const months: string[] = [];
-  const d = new Date(nowMs);
-  for (let k = 11; k >= 0; k--) months.push(new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - k, 1)).toISOString().slice(0, 7));
+  const here = localParts(new Date(nowMs), tz);
+  for (let k = 11; k >= 0; k--) {
+    const idx = here.y * 12 + (here.m - 1) - k;
+    months.push(`${Math.floor(idx / 12)}-${String((idx % 12) + 1).padStart(2, "0")}`);
+  }
   const monthly = months.map((month) => {
-    const inMonth = invoices.filter((i) => monthKey(i.paidAt ?? i.created) === month);
+    const inMonth = invoices.filter((i) => monthKey(i.paidAt ?? i.created, tz) === month);
+    const refunded = refunds.filter((r) => monthKey(r.created, tz) === month).reduce((a, r) => a + c(r.amount, r.currency), 0);
     return {
       month,
-      revenue: inMonth.filter((i) => i.status === "paid").reduce((a, i) => a + c(i.amountPaid, i.currency), 0),
+      revenue: inMonth.filter((i) => i.status === "paid").reduce((a, i) => a + c(paidExTax(i), i.currency), 0) - refunded,
       failed: invoices
-        .filter((i) => monthKey(i.created) === month && i.attemptCount >= 1 && !(i.status === "paid" && i.attemptCount === 1) && i.status !== "void" && i.status !== "draft")
+        .filter((i) => monthKey(i.created, tz) === month && i.attemptCount >= 1 && !(i.status === "paid" && i.attemptCount === 1) && i.status !== "void" && i.status !== "draft")
         .reduce((a, i) => a + c(i.amountDue, i.currency), 0),
-      mrr: mrrAt(monthEnd(month, now)),
+      mrr: mrrAt(monthEnd(month, now, tz)),
     };
   });
 
@@ -201,6 +338,7 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
 
   return {
     currency,
+    timeZone: tz,
     mixedCurrencies: all.size > 1,
     mrr,
     mrrPrev30: mrrAt(t30),
@@ -227,7 +365,7 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
       successRate: attempted.length ? paidFirstTry.length / attempted.length : 1,
     },
     renewals7d: { count: renewals.length, amount: renewals.reduce((a, s) => a + c(s.periodAmount, s.currency), 0) },
-    cancelling: { count: cancelling.length, mrr: cancelling.reduce((a, s) => a + c(s.monthlyAmount, s.currency), 0) },
+    cancelling: { count: cancelling.length, mrr: cancelling.reduce((a, s) => a + c(monthlyAt(s, now), s.currency), 0) },
     monthly,
     trackingSince: firsts.length ? new Date(Math.min(...firsts) * 1000).toISOString() : null,
   };

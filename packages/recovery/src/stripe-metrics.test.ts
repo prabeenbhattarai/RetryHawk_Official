@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeStripeMetrics, convertMinor, toSubLite, type InvoiceLite, type SubLite } from "./stripe-metrics";
+import { computeStripeMetrics, convertMinor, toInvoiceLite, toSubLite, type InvoiceLite, type SubLite } from "./stripe-metrics";
 
 const NOW = Date.UTC(2026, 11, 5, 12); // 5 Dec 2026
 const now = NOW / 1000;
@@ -129,5 +129,82 @@ describe("currencies", () => {
     const yen = convertMinor(10000, "USD", "JPY"); // $100 in yen, no minor units
     expect(yen).toBeGreaterThan(5000);
     expect(yen).toBeLessThan(30000);
+  });
+});
+
+describe("Stripe's definitions", () => {
+  it("subtracts percent and fixed-amount coupons from MRR while they last", () => {
+    const m = computeStripeMetrics(
+      [
+        sub({ id: "pct", monthlyAmount: 10000, discounts: [{ percentOff: 20, amountOff: null, start: ago(60), end: null }] }), // $100 - 20%
+        sub({ id: "amt", monthlyAmount: 10000, monthsPerPeriod: 1, discounts: [{ percentOff: null, amountOff: 2500, start: ago(60), end: null }] }), // $100 - $25
+        sub({ id: "ended", monthlyAmount: 10000, discounts: [{ percentOff: 50, amountOff: null, start: ago(120), end: ago(20) }] }), // coupon ended 20 days ago
+        sub({ id: "yearly", monthlyAmount: 10000, monthsPerPeriod: 12, discounts: [{ percentOff: null, amountOff: 12000, start: ago(10), end: null }] }), // $120/yr off = $10/mo
+      ],
+      [],
+      NOW,
+    );
+    expect(m.mrr).toBe(8000 + 7500 + 10000 + 9000);
+    // 30 days ago the 50% coupon was still running and the yearly coupon hadn't started.
+    expect(m.mrrPrev30).toBe(8000 + 7500 + 5000 + 10000);
+  });
+
+  it("reads coupons from Stripe objects (old and new API shapes, item-level)", () => {
+    const base = { id: "s", customer: "c", status: "active", created: ago(10), start_date: ago(10), ended_at: null, trial_end: null, cancel_at_period_end: false, currency: "usd" };
+    const s = toSubLite({
+      ...base,
+      discounts: [{ start: ago(5), end: null, coupon: { percent_off: 10 } }, { start: ago(5), end: null, source: { coupon: { amount_off: 500 } } }, "di_unexpanded"],
+      items: { data: [{ quantity: 1, price: { unit_amount: 5000, recurring: { interval: "month", interval_count: 1 } }, discounts: [{ start: ago(5), end: null, coupon: { percent_off: 50 } }] }] },
+    } as never);
+    expect(s.discounts).toEqual([
+      { percentOff: 10, amountOff: null, start: ago(5), end: null },
+      { percentOff: null, amountOff: 500, start: ago(5), end: null },
+      { percentOff: null, amountOff: 2500, start: ago(5), end: null }, // 50% of that item's $50
+    ]);
+  });
+
+  it("takes usage-based subscriptions from their latest invoice, without tax", () => {
+    const m = computeStripeMetrics(
+      [sub({ id: "metered", usageBased: true, monthlyAmount: 0 })],
+      [
+        inv({ id: "old", subscription: "metered", created: ago(40), amountDue: 3000, totalExcludingTax: 3000, periodStart: ago(70), periodEnd: ago(40) }),
+        inv({ id: "new", subscription: "metered", created: ago(10), amountDue: 5500, tax: 500, totalExcludingTax: 5000, periodStart: ago(40), periodEnd: ago(10) }),
+      ],
+      NOW,
+    );
+    expect(m.mrr).toBeGreaterThan(4900);
+    expect(m.mrr).toBeLessThan(5200);
+    expect(m.mrrPrev30).toBeGreaterThan(2900); // the older invoice
+    expect(m.mrrPrev30).toBeLessThan(3200);
+  });
+
+  it("counts revenue without tax and minus refunds", () => {
+    const m = computeStripeMetrics(
+      [],
+      [inv({ id: "a", amountPaid: 11000, amountDue: 11000, tax: 1000, paidAt: ago(3) }), inv({ id: "b", amountPaid: 5000, amountDue: 5000, paidAt: ago(4) })],
+      NOW,
+      { refunds: [{ amount: 2000, currency: "USD", created: ago(2) }] },
+    );
+    expect(m.revenue30).toBe(10000 + 5000 - 2000);
+    expect(m.monthly[11].revenue).toBe(13000);
+  });
+
+  it("splits months in the account's time zone and shows its default currency", () => {
+    // 30 Nov 2026 20:00 UTC is already 1 Dec 07:00 in Sydney.
+    const lateNov = Date.UTC(2026, 10, 30, 20) / 1000;
+    const invoices = [inv({ id: "edge", paidAt: lateNov, created: lateNov, amountPaid: 4000, amountDue: 4000 })];
+    expect(computeStripeMetrics([], invoices, NOW).monthly.find((x) => x.month === "2026-11")?.revenue).toBe(4000);
+    const syd = computeStripeMetrics([], invoices, NOW, { timeZone: "Australia/Sydney", currency: "aud" });
+    expect(syd.monthly.find((x) => x.month === "2026-12")?.revenue).toBe(convertMinor(4000, "USD", "AUD"));
+    expect(syd.currency).toBe("AUD");
+  });
+
+  it("reads tax, subscription and period from a Stripe invoice", () => {
+    const i = toInvoiceLite({
+      id: "in_1", customer: "cus_1", created: ago(1), status: "paid", amount_due: 1100, amount_paid: 1100, currency: "usd", attempt_count: 1,
+      status_transitions: { paid_at: ago(1) }, total: 1100, total_excluding_tax: 1000, period_start: ago(31), period_end: ago(1),
+      parent: { subscription_details: { subscription: "sub_1" } },
+    } as never);
+    expect(i).toMatchObject({ subscription: "sub_1", tax: 100, totalExcludingTax: 1000, periodStart: ago(31), periodEnd: ago(1) });
   });
 });
