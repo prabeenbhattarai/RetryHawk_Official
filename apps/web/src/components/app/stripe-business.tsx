@@ -10,8 +10,11 @@ import { ago, delta, money, pct } from "@/lib/format";
 // "Your Stripe business": MRR, revenue, subscriptions and payment health of the
 // connected account, with 12 months rebuilt from Stripe's history.
 
+type MrrLine = { id: string; customer: string; status: string; list: number; discount: number; tax: number; mrr: number; notes: string[] };
+
 type Metrics = {
   currency: string;
+  mrrBreakdown?: MrrLine[];
   timeZone?: string;
   mixedCurrencies: boolean;
   mrr: number;
@@ -39,7 +42,7 @@ type Overview =
   | { state: "not_connected" }
   | { state: "no_key"; message: string }
   | { state: "error"; message: string; account: string }
-  | { state: "ready"; account: string; livemode: boolean; computedAt: string; metrics: Metrics; truncated: boolean };
+  | { state: "ready"; account: string; livemode: boolean; computedAt: string; metrics: Metrics; truncated: boolean; stale?: string };
 
 const monthLabel = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
 const monthLong = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
@@ -96,6 +99,12 @@ export function StripeBusiness() {
         </Button>
       </div>
 
+      {data.stale && (
+        <p className="mb-3 rounded-xl border border-amber/30 bg-amber-soft px-4 py-2.5 text-[12px] text-[#8a5a0c]">
+          Couldn&apos;t refresh from Stripe just now ({data.stale}). These are the numbers from {ago(data.computedAt)}; try Refresh in a minute.
+        </p>
+      )}
+
       {/* Headline numbers */}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
         <Tile label="MRR" value={fmt(m.mrr)} delta={delta(m.mrr, m.mrrPrev30)} sub="vs 30 days ago" strong hint="Monthly recurring revenue: active and past-due subscriptions (not trials), after coupons and discounts, excluding tax. Usage-based plans use their latest invoice." />
@@ -151,6 +160,54 @@ export function StripeBusiness() {
         {m.mixedCurrencies && `Shown in ${cur}; other currencies converted at approximate rates. `}
         {data.truncated && "Very large account: the newest 5,000 subscriptions and 10,000 invoices are included."}
       </p>
+
+      {m.mrrBreakdown && m.mrrBreakdown.length > 0 && (
+        <details className="mt-3 rounded-2xl border border-line bg-surface shadow-card">
+          <summary className="cursor-pointer px-5 py-3 text-[13px] font-semibold text-ink">
+            How your MRR of {money(m.mrr, cur, { cents: true })} is calculated <span className="font-normal text-muted">· {m.mrrBreakdown.length} subscription{m.mrrBreakdown.length === 1 ? "" : "s"}, compare with Stripe line by line</span>
+          </summary>
+          <div className="overflow-x-auto border-t border-line">
+            <table className="w-full text-[12px]">
+              <thead className="bg-paper-2/50 text-left text-[11px] text-muted">
+                <tr>
+                  <th className="px-5 py-2 font-medium">Customer</th>
+                  <th className="py-2 font-medium">Status</th>
+                  <th className="py-2 text-right font-medium">Price / month</th>
+                  <th className="py-2 text-right font-medium">Coupon</th>
+                  <th className="py-2 text-right font-medium">Tax removed</th>
+                  <th className="py-2 text-right font-medium">MRR</th>
+                  <th className="px-5 py-2 font-medium">Notes</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-line">
+                {m.mrrBreakdown.map((l) => (
+                  <tr key={l.id} className={cn(l.mrr === 0 && "text-faint")}>
+                    <td className="px-5 py-2">
+                      <div className="font-medium">{l.customer}</div>
+                      <div className="font-mono text-[10px] text-faint">{l.id}</div>
+                    </td>
+                    <td className="py-2 capitalize">{l.status.replace("_", " ")}</td>
+                    <td className="py-2 text-right num">{money(l.list, cur, { cents: true })}</td>
+                    <td className="py-2 text-right num">{l.discount ? `−${money(l.discount, cur, { cents: true })}` : "–"}</td>
+                    <td className="py-2 text-right num">{l.tax ? `−${money(l.tax, cur, { cents: true })}` : "–"}</td>
+                    <td className="py-2 text-right font-semibold num">{money(l.mrr, cur, { cents: true })}</td>
+                    <td className="px-5 py-2 text-muted">{l.notes.join(" · ") || "–"}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t border-line font-semibold">
+                <tr>
+                  <td className="px-5 py-2" colSpan={5}>
+                    Total MRR
+                  </td>
+                  <td className="py-2 text-right num">{money(m.mrr, cur, { cents: true })}</td>
+                  <td />
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </details>
+      )}
 
       {/* Screen readers and copy-paste: the chart data as a table */}
       <table className="sr-only">

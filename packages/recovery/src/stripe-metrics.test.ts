@@ -207,4 +207,35 @@ describe("Stripe's definitions", () => {
     } as never);
     expect(i).toMatchObject({ subscription: "sub_1", tax: 100, totalExcludingTax: 1000, periodStart: ago(31), periodEnd: ago(1) });
   });
+
+  it("takes GST out of tax-inclusive prices, like Stripe ($20 incl. 10% GST = $18.18)", () => {
+    const m = computeStripeMetrics(
+      [sub({ id: "gst", currency: "AUD", monthlyAmount: 2000, taxInclusive: true, customerName: "Acme" })],
+      [inv({ id: "i1", subscription: "gst", currency: "AUD", amountDue: 2000, amountPaid: 2000, total: 2000, tax: 182, totalExcludingTax: 1818, created: ago(5), paidAt: ago(5) })],
+      NOW,
+      { currency: "AUD" },
+    );
+    expect(m.mrr).toBe(1818);
+    expect(m.mrrBreakdown?.[0]).toMatchObject({ customer: "Acme", list: 2000, discount: 0, tax: 182, mrr: 1818 });
+    expect(m.mrrBreakdown?.[0].notes.join(" ")).toMatch(/includes tax: 10% removed/);
+  });
+
+  it("applies a coupon on the customer when the subscription has none of its own", () => {
+    const base = { id: "s", status: "active", created: ago(10), start_date: ago(10), ended_at: null, trial_end: null, cancel_at_period_end: false, currency: "usd", discounts: [] };
+    const items = { data: [{ quantity: 1, price: { unit_amount: 2000, tax_behavior: "exclusive", recurring: { interval: "month", interval_count: 1 } } }] };
+    const s1 = toSubLite({ ...base, items, customer: { id: "cus_1", name: "Sam", discount: { start: ago(20), end: null, coupon: { percent_off: 10 } } } } as never);
+    expect(s1.discounts).toEqual([{ percentOff: 10, amountOff: null, start: ago(20), end: null }]);
+    expect(s1.customerName).toBe("Sam");
+    expect(computeStripeMetrics([{ ...s1 }], [], NOW).mrr).toBe(1800);
+    // The subscription's own coupon wins over the customer's.
+    const s2 = toSubLite({ ...base, items, discounts: [{ start: ago(5), end: null, coupon: { amount_off: 500 } }], customer: { id: "cus_1", discount: { start: ago(20), end: null, coupon: { percent_off: 10 } } } } as never);
+    expect(s2.discounts).toEqual([{ percentOff: null, amountOff: 500, start: ago(5), end: null }]);
+  });
+
+  it("lists trials in the breakdown without counting them", () => {
+    const m = computeStripeMetrics([sub({ id: "t", status: "trialing", trialEnd: ago(-5), monthlyAmount: 3000 }), sub({ id: "a", monthlyAmount: 1000 })], [], NOW);
+    expect(m.mrr).toBe(1000);
+    expect(m.mrrBreakdown?.map((l) => [l.id, l.mrr])).toEqual([["a", 1000], ["t", 0]]);
+    expect(m.mrrBreakdown?.[1].notes[0]).toMatch(/Trial/);
+  });
 });

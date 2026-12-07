@@ -23,6 +23,8 @@ export type StripeOverview =
       metrics: StripeMetrics;
       truncated: boolean;
       history: { day: string; mrr: number; activeSubs: number }[];
+      /** Set when a refresh from Stripe failed and these are the last good numbers. */
+      stale?: string;
     };
 
 /** For the signed-in user's company. */
@@ -78,7 +80,7 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
     // Same definitions as Stripe's billing analytics: coupons and discounts, refunds,
     // and the account's own time zone and currency.
     const [subs, invoices, refunds, coupons, account] = await Promise.all([
-      s.subscriptions.list({ status: "all", limit: 100, expand: ["data.discounts", "data.items.data.discounts"] }, req).autoPagingToArray({ limit: MAX_SUBS }),
+      s.subscriptions.list({ status: "all", limit: 100, expand: ["data.discounts", "data.items.data.discounts", "data.customer"] }, req).autoPagingToArray({ limit: MAX_SUBS }),
       s.invoices.list({ created: { gte: since }, limit: 100 }, req).autoPagingToArray({ limit: MAX_INVOICES }),
       s.refunds.list({ created: { gte: since }, limit: 100 }, req).autoPagingToArray({ limit: MAX_INVOICES }).catch(() => []),
       s.coupons.list({ limit: 100 }, req).autoPagingToArray({ limit: 1000 }).catch(() => []),
@@ -110,8 +112,8 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
     return ready(merchant.id, conn, snap, computedAt);
   } catch (e) {
     console.error("[stripe overview]", e);
-    // Stripe being slow or down shouldn't blank the page: show the last good numbers.
-    if (usable) return ready(merchant.id, conn, cached.data as unknown as Snapshot, cached.computedAt);
+    // Stripe being slow or down shouldn't blank the page: show the last good numbers, and say so.
+    if (usable) return { ...(await ready(merchant.id, conn, cached.data as unknown as Snapshot, cached.computedAt)), stale: e instanceof Error ? e.message.slice(0, 200) : "Stripe didn't answer" } as StripeOverview;
     const message = e instanceof Error && /permission|access/i.test(e.message) ? "RetryHawk doesn't have permission to read this Stripe account. Reconnect Stripe." : "Couldn't read data from Stripe right now. Try Refresh in a minute.";
     return { state: "error", message, account: conn.externalAccountId };
   }
