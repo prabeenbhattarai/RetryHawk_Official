@@ -100,7 +100,14 @@ export default function OverviewPage() {
               <Legend color="#e2553f" label="Failed" dashed />
             </div>
           </div>
-          <div className="relative mt-4 -mx-2">{data ? <RecoveryArea data={data.series} height={230} /> : <div className="h-[230px]" />}</div>
+          <div className="relative mt-4 -mx-2">
+            {data ? <RecoveryArea data={data.series} height={230} /> : <div className="h-[230px]" />}
+            {data && data.series.every((p) => !p.failed && !p.recovered) && (
+              <div className="pointer-events-none absolute inset-0 grid place-items-center">
+                <NA dark text="No failed or recovered payments in this period" />
+              </div>
+            )}
+          </div>
         </div>
 
         <div className="grid grid-cols-2 gap-4">
@@ -130,6 +137,7 @@ export default function OverviewPage() {
         <Card>
           <CardHeader title="Recovery by decline type" subtitle="Failed vs recovered in period" />
           <div className="space-y-3.5 px-5 pb-5">
+            {data && !data.byCategory.some((c) => c.failed > 0) && <NA text="No failed payments in this period" />}
             {data
               ? data.byCategory.filter((c) => c.failed > 0).map((c) => (
                   <div key={c.category}>
@@ -153,6 +161,11 @@ export default function OverviewPage() {
 
         <Card>
           <CardHeader title="What recovered it" subtitle="Attribution by channel" />
+          {data && totalChannel === 0 ? (
+            <div className="px-5 pb-5">
+              <NA text="Nothing recovered in this period yet" />
+            </div>
+          ) : (
           <div className="flex items-center gap-4 px-5 pb-5">
             <div className="relative w-[150px] shrink-0">
               {data && <Donut data={data.byChannel.filter((c) => c.amount > 0).map((c) => ({ name: CHANNEL[c.channel].label, value: c.amount, color: CHANNEL[c.channel].color }))} height={150} />}
@@ -173,10 +186,16 @@ export default function OverviewPage() {
               ))}
             </ul>
           </div>
+          )}
         </Card>
 
         <Card>
           <CardHeader title="Top decline codes" subtitle="Volume and recovery rate" action={<Link href="/dashboard/reports" className="text-xs text-muted hover:text-ink">Reports →</Link>} />
+          {data && data.topCodes.length === 0 && (
+            <div className="px-5 pb-5">
+              <NA text="No declines in this period" />
+            </div>
+          )}
           <table className="w-full text-xs">
             <tbody>
               {data?.topCodes.map((c) => (
@@ -232,6 +251,11 @@ export default function OverviewPage() {
               </li>
             ))}
             {!data && Array.from({ length: 6 }).map((_, i) => <li key={i} className="px-5 py-2.5"><Skeleton className="h-6" /></li>)}
+            {data && data.activity.length === 0 && (
+              <li className="px-5 pb-5">
+                <NA text="No activity yet. Events show up here as soon as Stripe reports them." />
+              </li>
+            )}
           </ul>
         </Card>
 
@@ -252,12 +276,16 @@ export default function OverviewPage() {
                 </Button>
               </li>
             ))}
-            {data && data.upcoming.length === 0 && <li className="px-3 py-8 text-center text-xs text-muted">Nothing scheduled. You are all caught up.</li>}
+            {data && data.upcoming.length === 0 && (
+              <li className="px-2 pb-2">
+                <NA text="Nothing scheduled. You're all caught up." />
+              </li>
+            )}
           </ul>
           <div className="mx-3 mb-3 flex items-center justify-between rounded-xl bg-mint px-4 py-3">
             <div className="text-xs text-forest">
               <div className="font-semibold">Payday-aware retries are on</div>
-              <div className="opacity-75">Insufficient-funds retries snap to the 1st, 15th &amp; month-end.</div>
+              <div className="opacity-75">Insufficient-funds retries are timed for each customer&apos;s payday.</div>
             </div>
             <Link href="/dashboard/settings">
               <ArrowRight className="size-4 text-forest" />
@@ -291,4 +319,16 @@ function Kpi({ icon, label, value, sub, tone, href }: { icon: React.ReactNode; l
     </Card>
   );
   return href ? <Link href={href}>{inner}</Link> : inner;
+}
+
+/** Shown instead of a blank card when there's nothing to show yet. */
+function NA({ text, dark }: { text: string; dark?: boolean }) {
+  return (
+    <div className={cn("grid min-h-[150px] place-items-center rounded-xl border border-dashed px-4 py-6 text-center", dark ? "border-white/15 bg-night/60 backdrop-blur-[1px]" : "border-line-2 bg-paper-2/40")}>
+      <div>
+        <div className={cn("font-display text-[26px] leading-none tracking-tight", dark ? "text-white/45" : "text-faint")}>N/A</div>
+        <div className={cn("mt-1.5 max-w-[240px] text-[12px]", dark ? "text-white/55" : "text-muted")}>{text}</div>
+      </div>
+    </div>
+  );
 }
