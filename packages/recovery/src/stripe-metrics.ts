@@ -345,16 +345,18 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
         notes.push(`Coupon: ${d.percentOff}% off`);
       }
     }
-    if (s.unresolvedDiscount) {
-      // The coupon's details couldn't be read: apply the discount Stripe actually gave on the latest invoice.
+    if (s.unresolvedDiscount || !s.discounts?.length) {
+      // No coupon we can read (deleted coupon, one-time coupon, or a discount put on the invoice
+      // itself): apply the discount Stripe actually gave on the invoice for the current period.
       const inv = subInvoices.get(s.id)?.find((i) => i.created <= t && (i.subtotalExcludingTax ?? 0) > 0);
-      if (inv?.subtotalExcludingTax) {
+      const current = inv && (s.unresolvedDiscount || t - inv.created <= ((s.monthsPerPeriod || 1) * 31 + 3) * DAY);
+      if (inv?.subtotalExcludingTax && current) {
         const off = Math.min(1, Math.max(0, (inv.discountTotal ?? 0) / inv.subtotalExcludingTax));
         if (off > 0) {
           v *= 1 - off;
           notes.push(`Coupon from latest invoice: ${Math.round(off * 1000) / 10}% off`);
         }
-      } else notes.push("Has a coupon Stripe didn't share details of (no invoice yet to read it from)");
+      } else if (s.unresolvedDiscount) notes.push("Has a coupon Stripe didn't share details of (no invoice yet to read it from)");
     }
     const afterDiscount = Math.max(0, v);
     let final = afterDiscount;

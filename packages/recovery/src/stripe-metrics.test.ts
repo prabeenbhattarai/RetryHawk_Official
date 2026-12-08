@@ -260,4 +260,10 @@ describe("Stripe's definitions", () => {
     const s = toSubLite({ id: "s", status: "active", created: ago(5), start_date: ago(5), ended_at: null, trial_end: null, cancel_at_period_end: false, currency: "usd", customer: "c", discounts: ["di_123"], items: { data: [] } } as never);
     expect(s.unresolvedDiscount).toBe(true);
   });
+  it("a discount Stripe put on the current invoice (one-time or invoice coupon) counts; an old one doesn't", () => {
+    const s = sub({ id: "s1", currency: "AUD", monthlyAmount: 1824, periodAmount: 1824 });
+    const discounted = (created: number) => inv({ id: "i", subscription: "s1", currency: "AUD", created, amountDue: 0, amountPaid: 0, subtotalExcludingTax: 1824, discountTotal: 1824 });
+    expect(computeStripeMetrics([s], [discounted(ago(10))], NOW).mrr).toBe(0);
+    expect(computeStripeMetrics([s], [discounted(ago(80))], NOW).mrr).toBe(1824);
+  });
 });
