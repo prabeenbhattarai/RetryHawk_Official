@@ -10,7 +10,7 @@ import { Card, cn } from "@/components/ui";
 
 export type DayActivity = { date: string; gross: number; net: number; fees: number; refunded: number; succeeded: number; uncaptured: number; blocked: number; failed: number; disputed: number; newCustomers: number };
 
-type Range = "7d" | "4w" | "3m" | "12m" | "mtd" | "qtd" | "ytd";
+type Range = "7d" | "4w" | "3m" | "12m" | "mtd" | "qtd" | "ytd" | "custom";
 const RANGES: { id: Range; label: string }[] = [
   { id: "7d", label: "Last 7 days" },
   { id: "4w", label: "Last 4 weeks" },
@@ -19,6 +19,7 @@ const RANGES: { id: Range; label: string }[] = [
   { id: "mtd", label: "Month to date" },
   { id: "qtd", label: "Quarter to date" },
   { id: "ytd", label: "Year to date" },
+  { id: "custom", label: "Custom dates" },
 ];
 
 const addDays = (date: string, n: number) => {
@@ -29,9 +30,16 @@ const addDays = (date: string, n: number) => {
 const diffDays = (a: string, b: string) => Math.round((Date.parse(`${b}T12:00:00Z`) - Date.parse(`${a}T12:00:00Z`)) / 86_400_000);
 
 /** [start, end] dates for the range and the same-length period before it. */
-function periods(range: Range, today: string) {
+function periods(range: Range, today: string, custom?: { from: string; to: string }) {
   const [y, m] = today.split("-").map(Number);
   let start: string;
+  if (range === "custom" && custom) {
+    const [lo, hi] = custom.from <= custom.to ? [custom.from, custom.to] : [custom.to, custom.from];
+    const from = lo;
+    const to = hi > today ? today : hi;
+    const len = diffDays(from, to) + 1;
+    return { start: from, end: to, prevStart: addDays(from, -len), prevEnd: addDays(from, -1), len };
+  }
   if (range === "7d") start = addDays(today, -6);
   else if (range === "4w") start = addDays(today, -27);
   else if (range === "3m") start = addDays(today, -89);
@@ -51,7 +59,9 @@ export function StripeOverviewCards({ activity, dailyMrr, currency }: { activity
   const money = (minor: number) => new Intl.NumberFormat("en-US", { style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(minor / 100);
 
   const today = activity.at(-1)?.date ?? dailyMrr.at(-1)?.date ?? new Date().toISOString().slice(0, 10);
-  const p = periods(range, today);
+  const earliest = activity[0]?.date ?? addDays(today, -399);
+  const [custom, setCustom] = useState({ from: addDays(today, -34), to: today });
+  const p = periods(range, today, custom);
 
   const view = useMemo(() => {
     const byDate = new Map(activity.map((d) => [d.date, d]));
@@ -102,9 +112,17 @@ export function StripeOverviewCards({ activity, dailyMrr, currency }: { activity
             ))}
           </select>
         </label>
-        <span className="text-muted">
-          {fmtDate(p.start)} → {fmtDate(p.end)}
-        </span>
+        {range === "custom" ? (
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-line bg-surface px-3 py-1 shadow-card">
+            <input type="date" aria-label="From" value={custom.from} min={earliest} max={today} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, from: e.target.value }))} className="cursor-pointer bg-transparent text-ink outline-none" />
+            <span className="text-muted">→</span>
+            <input type="date" aria-label="To" value={custom.to} min={earliest} max={today} onChange={(e) => e.target.value && setCustom((c) => ({ ...c, to: e.target.value }))} className="cursor-pointer bg-transparent text-ink outline-none" />
+          </span>
+        ) : (
+          <span className="text-muted">
+            {fmtDate(p.start)} → {fmtDate(p.end)}
+          </span>
+        )}
         <button type="button" onClick={() => setCompare((c) => !c)} className={cn("cursor-pointer rounded-full border px-3 py-1.5 font-medium shadow-card", compare ? "border-line bg-surface text-ink" : "border-line text-muted")}>
           {compare ? "Comparing to previous period" : "Compare to previous period"}
         </button>
