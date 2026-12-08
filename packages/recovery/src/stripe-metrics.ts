@@ -199,6 +199,8 @@ export interface StripeMetrics {
   currency: string;
   /** Each subscription's part of MRR (largest first, up to 200). */
   mrrBreakdown?: MrrLine[];
+  /** MRR at the end of each day, oldest first, in the account's time zone. */
+  dailyMrr?: { date: string; mrr: number }[];
   /** Time zone the calendar months are counted in (the Stripe account's). */
   timeZone?: string;
   /** True when the account bills in more than one currency; others are converted at approximate rates. */
@@ -237,8 +239,15 @@ export interface StripeMetrics {
 const unit = (currency: string) => (ZERO_DECIMAL.has(currency) ? 1 : 100);
 
 /** Convert minor units between currencies using the approximate rates in @retryhawk/core. */
-export function convertMinor(minor: number, from: string, to: string) {
+/**
+ * Convert minor units between currencies. `fx` holds exact rates into `to` taken from the
+ * account's own Stripe settlements (major units of `to` per major unit of the key); without
+ * one, the approximate rates in @retryhawk/core are used.
+ */
+export function convertMinor(minor: number, from: string, to: string, fx?: Record<string, number>) {
   if (from === to || !minor) return minor;
+  const rate = fx?.[from];
+  if (rate) return Math.round((minor / unit(from)) * rate * unit(to));
   const usd = approxUsd(minor, from);
   const usdPerUnit = approxUsd(unit(to), to) || 1;
   return Math.round((usd / usdPerUnit) * unit(to));
@@ -258,6 +267,10 @@ export interface MetricsOptions {
   timeZone?: string;
   /** The Stripe account's default currency, used for display. */
   currency?: string;
+  /** Exact exchange rates into the account currency, from its own settlements. */
+  fx?: Record<string, number>;
+  /** How many days of daily MRR to return (default 400). */
+  dailyDays?: number;
 }
 
 /** "2026-12" for a moment, in a time zone. */
@@ -336,7 +349,7 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
   if (!weight.size) for (const i of invoices) weight.set(i.currency, (weight.get(i.currency) ?? 0) + approxUsd(i.amountDue, i.currency));
   const currency = opts.currency?.toUpperCase() || ([...weight.entries()].sort((a, b) => b[1] - a[1])[0]?.[0] ?? "USD");
   const all = new Set([...subs.map((s) => s.currency), ...invoices.map((i) => i.currency), currency]);
-  const c = (minor: number, from: string) => convertMinor(minor, from, currency);
+  const c = (minor: number, from: string) => convertMinor(minor, from, currency, opts.fx);
 
   const mrrAt = (t: number) => subs.filter((s) => billableAt(s, t)).reduce((a, s) => a + c(monthlyAt(s, t), s.currency), 0);
 
@@ -410,6 +423,17 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
     currency,
     timeZone: tz,
     mrrBreakdown,
+    dailyMrr: (() => {
+      // MRR at the end of each day, for the overview charts (same rule as the monthly view).
+      const out: { date: string; mrr: number }[] = [];
+      const days = opts.dailyDays ?? 400;
+      for (let k = days - 1; k >= 0; k--) {
+        const t = now - k * DAY;
+        const p = localParts(new Date(t * 1000), tz);
+        out.push({ date: `${p.y}-${String(p.m).padStart(2, "0")}-${String(p.d).padStart(2, "0")}`, mrr: mrrAt(t) });
+      }
+      return out;
+    })(),
     mixedCurrencies: all.size > 1,
     mrr,
     mrrPrev30: mrrAt(t30),

@@ -17,3 +17,4 @@ export * from "./priority";
 export * from "./payday";
 export * from "./credits";
 export * from "./fees";
+export * from "./stripe-dashboard";

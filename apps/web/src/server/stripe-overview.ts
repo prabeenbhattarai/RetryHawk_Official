@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@retryhawk/db";
-import { computeStripeMetrics, stripe, stripeAccountOpts, toInvoiceLite, toRefundLite, toSubLite, type StripeMetrics } from "@retryhawk/recovery";
+import { computeStripeMetrics, dailyActivity, settlementRates, stripe, stripeAccountOpts, toChargeLite, toInvoiceLite, toRefundLite, toSubLite, type DayActivity, type StripeMetrics } from "@retryhawk/recovery";
 import { requireMerchant } from "./session";
 
 // The connected Stripe account's business overview: MRR, revenue, subscriptions,
@@ -10,6 +10,8 @@ import { requireMerchant } from "./session";
 const FRESH_MS = 15 * 60_000;
 const MAX_SUBS = 5000;
 const MAX_INVOICES = 10_000;
+const MAX_CHARGES = 10_000;
+const MAX_CUSTOMERS = 10_000;
 
 export type StripeOverview =
   | { state: "not_connected" }
@@ -21,6 +23,8 @@ export type StripeOverview =
       livemode: boolean;
       computedAt: string;
       metrics: StripeMetrics;
+      /** Day-by-day payments and customers, for Stripe-style cards over any date range. */
+      activity: DayActivity[];
       truncated: boolean;
       history: { day: string; mrr: number; activeSubs: number }[];
       /** Set when a refresh from Stripe failed and these are the last good numbers. */
@@ -65,7 +69,8 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
     db.merchant.findUnique({ where: { id: merchant.id }, select: { stripeChangedAt: true } }),
   ]);
   const cacheKey = `${conn.externalAccountId}:${conn.livemode ? "live" : "test"}`;
-  const usable = cached && cached.accountId === cacheKey;
+  // Snapshots from before the daily payment figures existed are recomputed.
+  const usable = cached && cached.accountId === cacheKey && Array.isArray((cached.data as { activity?: unknown }).activity);
   // Refresh at most once a minute per company: each one reads thousands of Stripe records.
   if (opts.refresh && usable && Date.now() - cached.computedAt.getTime() < 60_000) opts = { ...opts, refresh: false };
   // A webhook since the snapshot means Stripe has newer data than we do.
@@ -86,6 +91,17 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
       s.coupons.list({ limit: 100 }, req).autoPagingToArray({ limit: 1000 }).catch(() => []),
       (conn.externalAccountId === "self" ? s.accounts.retrieveCurrent() : s.accounts.retrieve(conn.externalAccountId)).catch(() => null),
     ]);
+    // Every payment with how Stripe settled it (exact amounts, fees and exchange rates),
+    // and new customers: the figures on Stripe's Home overview.
+    const [charges, customers] = await Promise.all([
+      s.charges.list({ created: { gte: since }, limit: 100, expand: ["data.balance_transaction"] }, req).autoPagingToArray({ limit: MAX_CHARGES }),
+      s.customers.list({ created: { gte: since }, limit: 100 }, req).autoPagingToArray({ limit: MAX_CUSTOMERS }),
+    ]);
+    const accountCurrency = (account?.default_currency ?? charges.find((c) => typeof c.balance_transaction === "object")?.currency ?? "usd").toUpperCase();
+    const timeZone = account?.settings?.dashboard?.timezone ?? undefined;
+    const chargeLites = charges.map(toChargeLite);
+    const fx = settlementRates(chargeLites, accountCurrency);
+    const activity = dailyActivity(chargeLites, customers.map((c) => c.created), { currency: accountCurrency, timeZone, fx });
     const couponById = new Map(coupons.map((c) => [c.id, c]));
     const metrics = computeStripeMetrics(
       subs.map((x) => toSubLite(x, (id) => couponById.get(id))),
@@ -93,11 +109,12 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
       Date.now(),
       {
         refunds: refunds.map(toRefundLite).filter((r): r is NonNullable<typeof r> => !!r),
-        timeZone: account?.settings?.dashboard?.timezone ?? undefined,
-        currency: account?.default_currency ?? undefined,
+        timeZone,
+        currency: accountCurrency,
+        fx,
       },
     );
-    const snap: Snapshot = { metrics, truncated: subs.length >= MAX_SUBS || invoices.length >= MAX_INVOICES };
+    const snap: Snapshot = { metrics, activity, truncated: subs.length >= MAX_SUBS || invoices.length >= MAX_INVOICES || charges.length >= MAX_CHARGES };
     const computedAt = new Date();
     const day = new Date(computedAt.toISOString().slice(0, 10));
     const row = { currency: metrics.currency, mrrMinor: metrics.mrr, activeSubs: metrics.activeSubscriptions, revenue30: metrics.revenue30, successRate: metrics.payments90.successRate };
@@ -119,7 +136,7 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
   }
 }
 
-type Snapshot = { metrics: StripeMetrics; truncated: boolean };
+type Snapshot = { metrics: StripeMetrics; activity?: DayActivity[]; truncated: boolean };
 
 async function ready(merchantId: string, conn: { externalAccountId: string; livemode: boolean }, snap: Snapshot, computedAt: Date): Promise<StripeOverview> {
   const rows = await prisma().metricDaily.findMany({ where: { merchantId, accountId: conn.externalAccountId }, orderBy: { day: "asc" }, take: 400 });
@@ -129,6 +146,7 @@ async function ready(merchantId: string, conn: { externalAccountId: string; live
     livemode: conn.livemode,
     computedAt: computedAt.toISOString(),
     metrics: snap.metrics,
+    activity: snap.activity ?? [],
     truncated: snap.truncated,
     history: rows.map((r) => ({ day: r.day.toISOString().slice(0, 10), mrr: r.mrrMinor, activeSubs: r.activeSubs })),
   };

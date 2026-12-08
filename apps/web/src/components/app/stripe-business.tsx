@@ -2,18 +2,20 @@
 
 import { AlertTriangle, CalendarClock, RefreshCw, Users } from "lucide-react";
 import { useState } from "react";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Badge, Button, Card, Delta, Skeleton, cn } from "@/components/ui";
 import { api, useApi } from "@/lib/client";
-import { ago, delta, money, pct } from "@/lib/format";
+import { ago, money, pct } from "@/lib/format";
 
 // "Your Stripe business": MRR, revenue, subscriptions and payment health of the
 // connected account, with 12 months rebuilt from Stripe's history.
+
+import { StripeOverviewCards, type DayActivity } from "./stripe-overview-cards";
 
 type MrrLine = { id: string; customer: string; status: string; list: number; discount: number; tax: number; mrr: number; notes: string[] };
 
 type Metrics = {
   currency: string;
+  dailyMrr?: { date: string; mrr: number }[];
   mrrBreakdown?: MrrLine[];
   timeZone?: string;
   mixedCurrencies: boolean;
@@ -42,9 +44,8 @@ type Overview =
   | { state: "not_connected" }
   | { state: "no_key"; message: string }
   | { state: "error"; message: string; account: string }
-  | { state: "ready"; account: string; livemode: boolean; computedAt: string; metrics: Metrics; truncated: boolean; stale?: string };
+  | { state: "ready"; account: string; livemode: boolean; computedAt: string; metrics: Metrics; truncated: boolean; stale?: string; activity?: DayActivity[] };
 
-const monthLabel = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-US", { month: "short", timeZone: "UTC" });
 const monthLong = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 
 export function StripeBusiness() {
@@ -80,8 +81,6 @@ export function StripeBusiness() {
   const cur = m.currency;
   // Whole units below 10,000 (A$1,652), short above (A$126.5K).
   const fmt = (minor: number) => (Math.abs(minor) >= 1_000_000 ? money(minor, cur, { compact: true }) : money(minor, cur));
-  const axisFmt = (minor: number) => new Intl.NumberFormat("en-US", { style: "currency", currency: cur, notation: "compact", maximumFractionDigits: 1 }).format(minor / 100);
-  const hasHistory = m.monthly.some((x) => x.revenue || x.mrr || x.failed);
   const p = m.payments90;
 
   return (
@@ -105,33 +104,15 @@ export function StripeBusiness() {
         </p>
       )}
 
-      {/* Headline numbers */}
-      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
-        <Tile label="MRR" value={fmt(m.mrr)} delta={delta(m.mrr, m.mrrPrev30)} sub="vs 30 days ago" strong hint="Monthly recurring revenue: active and past-due subscriptions (not trials), after coupons and discounts, excluding tax. Usage-based plans use their latest invoice." />
+      {/* The same cards and definitions as Stripe's Home overview */}
+      <StripeOverviewCards activity={data.activity ?? []} dailyMrr={m.dailyMrr ?? []} currency={cur} />
+
+      {/* Subscription health */}
+      <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Tile label="ARR" value={fmt(m.arr)} sub="MRR × 12" hint="Annual run rate: MRR × 12." />
-        <Tile label="Revenue · 30 days" value={fmt(m.revenue30)} delta={delta(m.revenue30, m.revenuePrev30)} sub="vs previous 30 days" hint="Paid subscription invoices in the last 30 days, excluding tax, minus refunds. One-off payments outside invoices aren't included." />
         <Tile label="Active subscriptions" value={String(m.activeSubscriptions)} sub={[m.trialing && `${m.trialing} trialing`, m.pastDue && `${m.pastDue} past due`].filter(Boolean).join(" · ") || `${m.newSubscriptions30} new in 30 days`} />
         <Tile label="Paid first time · 90 days" value={p.attempted ? pct(p.successRate, 0) : "–"} sub={p.attempted ? `${p.failed} of ${p.attempted} charges failed` : "No charges yet"} />
         <Tile label="Churn · 30 days" value={pct(m.churnRate30, 1)} invert delta={undefined} sub={`${m.churned30} cancelled`} hint="Subscriptions that ended in the last 30 days, out of those billing 30 days ago." />
-      </div>
-
-      {/* Trends */}
-      <div className="mt-3 grid gap-3 xl:grid-cols-2">
-        <Card className="p-5">
-          <div className="text-[13px] font-semibold">MRR, last 12 months</div>
-          <div className="mt-0.5 text-[11px] text-muted">Rebuilt from subscription start and end dates at today&apos;s prices</div>
-          {hasHistory ? <MrrChart data={m.monthly} fmt={fmt} axisFmt={axisFmt} /> : <Empty />}
-        </Card>
-        <Card className="p-5">
-          <div className="flex items-start justify-between gap-3">
-            <div>
-              <div className="text-[13px] font-semibold">Revenue and failed payments by month</div>
-              <div className="mt-0.5 text-[11px] text-muted">Failed counts every invoice that didn&apos;t go through on the first try</div>
-            </div>
-            <Legend />
-          </div>
-          {hasHistory ? <RevenueChart data={m.monthly} fmt={fmt} axisFmt={axisFmt} /> : <Empty />}
-        </Card>
       </div>
 
       {/* Smaller facts */}
@@ -264,79 +245,4 @@ function Fact({ icon, label, value, sub, tone }: { icon: React.ReactNode; label:
   );
 }
 
-function Legend() {
-  return (
-    <div className="flex shrink-0 items-center gap-3 text-[11px] text-muted">
-      <span className="flex items-center gap-1.5">
-        <span className="size-2.5 rounded-sm" style={{ background: "var(--chart-1)" }} /> Revenue
-      </span>
-      <span className="flex items-center gap-1.5">
-        <span className="size-2.5 rounded-sm" style={{ background: "var(--chart-2)" }} /> Failed
-      </span>
-    </div>
-  );
-}
 
-function Empty() {
-  return <div className="grid h-[200px] place-items-center text-[12px] text-faint">Nothing to chart yet. New activity in Stripe shows up here.</div>;
-}
-
-const axis = { tickLine: false, axisLine: false, tick: { fill: "var(--color-faint)", fontSize: 11 } } as const;
-
-function Tip({ active, payload, label, fmt, names }: { active?: boolean; payload?: { dataKey: string; value: number; color: string }[]; label?: string; fmt: (n: number) => string; names: Record<string, string> }) {
-  if (!active || !payload?.length || !label) return null;
-  return (
-    <div className="rounded-lg bg-night px-3 py-2 text-[12px] text-white shadow-pop">
-      <div className="mb-1 text-[11px] text-white/55">
-        {monthLong(label)}
-        {label === new Date().toISOString().slice(0, 7) && " (so far)"}
-      </div>
-      {payload.map((p) => (
-        <div key={p.dataKey} className="flex items-center gap-2">
-          <span className="size-2 rounded-full" style={{ background: p.color }} />
-          <span className="text-white/70">{names[p.dataKey]}</span>
-          <span className="num ml-auto pl-4 font-medium">{fmt(p.value)}</span>
-        </div>
-      ))}
-    </div>
-  );
-}
-
-function MrrChart({ data, fmt, axisFmt }: { data: Metrics["monthly"]; fmt: (n: number) => string; axisFmt: (n: number) => string }) {
-  return (
-    <div className="mt-3 h-[200px]">
-      <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 6, right: 6, left: 0, bottom: 0 }}>
-          <defs>
-            <linearGradient id="mrrFill" x1="0" x2="0" y1="0" y2="1">
-              <stop offset="0%" stopColor="var(--chart-1)" stopOpacity={0.22} />
-              <stop offset="100%" stopColor="var(--chart-1)" stopOpacity={0} />
-            </linearGradient>
-          </defs>
-          <CartesianGrid vertical={false} stroke="var(--color-line)" />
-          <XAxis dataKey="month" tickFormatter={monthLabel} {...axis} interval="preserveStartEnd" />
-          <YAxis tickFormatter={(v) => axisFmt(Number(v))} width={52} {...axis} />
-          <Tooltip cursor={{ stroke: "var(--color-line-2)", strokeWidth: 1 }} content={<Tip fmt={fmt} names={{ mrr: "MRR" }} />} />
-          <Area type="monotone" dataKey="mrr" stroke="var(--chart-1)" strokeWidth={2} fill="url(#mrrFill)" activeDot={{ r: 4, strokeWidth: 2, stroke: "var(--color-surface)" }} />
-        </AreaChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
-
-function RevenueChart({ data, fmt, axisFmt }: { data: Metrics["monthly"]; fmt: (n: number) => string; axisFmt: (n: number) => string }) {
-  return (
-    <div className="mt-3 h-[200px]">
-      <ResponsiveContainer width="100%" height="100%">
-        <BarChart data={data} margin={{ top: 6, right: 6, left: 0, bottom: 0 }} barGap={2} barCategoryGap="22%">
-          <CartesianGrid vertical={false} stroke="var(--color-line)" />
-          <XAxis dataKey="month" tickFormatter={monthLabel} {...axis} interval="preserveStartEnd" />
-          <YAxis tickFormatter={(v) => axisFmt(Number(v))} width={52} {...axis} />
-          <Tooltip cursor={{ fill: "var(--color-paper-2)", opacity: 0.6 }} content={<Tip fmt={fmt} names={{ revenue: "Revenue", failed: "Failed" }} />} />
-          <Bar dataKey="revenue" fill="var(--chart-1)" radius={[4, 4, 0, 0]} maxBarSize={22} />
-          <Bar dataKey="failed" fill="var(--chart-2)" radius={[4, 4, 0, 0]} maxBarSize={22} />
-        </BarChart>
-      </ResponsiveContainer>
-    </div>
-  );
-}
