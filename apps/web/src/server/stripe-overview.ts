@@ -102,7 +102,27 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
     const chargeLites = charges.map(toChargeLite);
     const fx = settlementRates(chargeLites, accountCurrency);
     const activity = dailyActivity(chargeLites, customers.map((c) => c.created), { currency: accountCurrency, timeZone, fx });
-    const couponById = new Map(coupons.map((c) => [c.id, c]));
+    const couponById = new Map<string, { percent_off?: number | null; amount_off?: number | null }>(coupons.map((c) => [c.id, c]));
+    // Deleted or archived coupons keep applying to existing subscriptions but drop out of
+    // the coupon list: read those one by one.
+    const missing = new Set<string>();
+    const note = (d: unknown) => {
+      const c = (d as { coupon?: unknown; source?: { coupon?: unknown } } | null)?.coupon ?? (d as { source?: { coupon?: unknown } } | null)?.source?.coupon;
+      if (typeof c === "string" && !couponById.has(c)) missing.add(c);
+    };
+    for (const x of subs) {
+      for (const d of (x as { discounts?: unknown[] }).discounts ?? []) note(d);
+      for (const it of x.items.data) for (const d of (it as { discounts?: unknown[] }).discounts ?? []) note(d);
+      if (typeof x.customer === "object" && x.customer && !("deleted" in x.customer && x.customer.deleted)) note((x.customer as { discount?: unknown }).discount);
+    }
+    await Promise.all(
+      [...missing].slice(0, 50).map((id) =>
+        s.coupons
+          .retrieve(id, req)
+          .then((c) => couponById.set(id, c))
+          .catch(() => null),
+      ),
+    );
     const metrics = computeStripeMetrics(
       subs.map((x) => toSubLite(x, (id) => couponById.get(id))),
       invoices.map(toInvoiceLite),

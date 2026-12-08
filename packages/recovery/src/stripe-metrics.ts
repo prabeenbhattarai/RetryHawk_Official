@@ -41,6 +41,8 @@ export interface SubLite {
   taxInclusive?: boolean;
   /** Customer name or email, for the MRR breakdown. */
   customerName?: string | null;
+  /** A coupon is attached but its details couldn't be read (e.g. deleted in Stripe): use the latest invoice's discount. */
+  unresolvedDiscount?: boolean;
 }
 
 export interface DiscountLite {
@@ -76,6 +78,10 @@ export interface InvoiceLite {
   totalExcludingTax?: number | null;
   periodStart?: number | null;
   periodEnd?: number | null;
+  /** Before discounts, excluding tax. */
+  subtotalExcludingTax?: number | null;
+  /** Total of all discounts applied on the invoice. */
+  discountTotal?: number;
 }
 
 const DAY = 86_400;
@@ -89,12 +95,14 @@ type CouponLike = { percent_off?: number | null; amount_off?: number | null };
 export type CouponLookup = (id: string) => CouponLike | undefined;
 
 /** A coupon from an expanded Stripe discount (older API: discount.coupon; newer: discount.source.coupon, often just an id). */
-function discountLite(d: unknown, lookup?: CouponLookup): DiscountLite | null {
-  if (!d || typeof d === "string") return null;
+function discountLite(d: unknown, lookup?: CouponLookup): DiscountLite | "unresolved" | null {
+  // An unexpanded discount id: there is a coupon, but nothing to read.
+  if (typeof d === "string") return "unresolved";
+  if (!d) return null;
   const x = d as { start?: number | null; end?: number | null; coupon?: unknown; source?: { coupon?: unknown } };
   const raw = (x.coupon ?? x.source?.coupon) as CouponLike | string | undefined;
   const coupon = typeof raw === "string" ? lookup?.(raw) : raw;
-  if (!coupon) return null;
+  if (!coupon) return "unresolved";
   if (!coupon.percent_off && !coupon.amount_off) return null;
   return { percentOff: coupon.percent_off ?? null, amountOff: coupon.amount_off ?? null, start: x.start ?? null, end: x.end ?? null };
 }
@@ -106,14 +114,20 @@ export function toSubLite(s: Stripe.Subscription, coupons?: CouponLookup): SubLi
   let taxInclusive = false;
   let monthsPerPeriod = 1;
   const discounts: DiscountLite[] = [];
-  for (const d of (s as { discounts?: unknown[] }).discounts ?? []) {
+  let unresolved = false;
+  const read = (d: unknown) => {
     const l = discountLite(d, coupons);
+    if (l === "unresolved") unresolved = true;
+    return l === "unresolved" ? null : l;
+  };
+  for (const d of (s as { discounts?: unknown[] }).discounts ?? []) {
+    const l = read(d);
     if (l) discounts.push(l);
   }
   // A coupon on the customer applies to their subscriptions unless the subscription has its own.
   const cust = typeof s.customer === "object" && s.customer && !("deleted" in s.customer && s.customer.deleted) ? (s.customer as Stripe.Customer) : null;
-  if (!discounts.length && cust?.discount) {
-    const l = discountLite(cust.discount, coupons);
+  if (!discounts.length && !unresolved && cust?.discount) {
+    const l = read(cust.discount);
     if (l) discounts.push(l);
   }
   s.items.data.forEach((it, idx) => {
@@ -127,7 +141,7 @@ export function toSubLite(s: Stripe.Subscription, coupons?: CouponLookup): SubLi
     period += amount;
     monthly += amount / months;
     for (const d of (it as { discounts?: unknown[] }).discounts ?? []) {
-      const l = discountLite(d, coupons);
+      const l = read(d);
       // Item-level percent discounts only apply to that item: scale them to the subscription.
       if (l?.percentOff && amount > 0) discounts.push({ ...l, percentOff: null, amountOff: Math.round((amount * l.percentOff) / 100) });
       else if (l) discounts.push(l);
@@ -151,6 +165,7 @@ export function toSubLite(s: Stripe.Subscription, coupons?: CouponLookup): SubLi
     monthsPerPeriod,
     taxInclusive,
     customerName: cust?.name || cust?.email || null,
+    ...(unresolved ? { unresolvedDiscount: true } : {}),
   };
 }
 
@@ -174,6 +189,8 @@ export function toInvoiceLite(i: Stripe.Invoice): InvoiceLite {
     totalExcludingTax: i.total_excluding_tax ?? null,
     periodStart: i.period_start ?? null,
     periodEnd: i.period_end ?? null,
+    subtotalExcludingTax: i.subtotal_excluding_tax ?? i.subtotal ?? null,
+    discountTotal: (i.total_discount_amounts ?? []).reduce((a, d) => a + (d.amount ?? 0), 0),
   };
 }
 
@@ -327,6 +344,17 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
         v *= 1 - d.percentOff / 100;
         notes.push(`Coupon: ${d.percentOff}% off`);
       }
+    }
+    if (s.unresolvedDiscount) {
+      // The coupon's details couldn't be read: apply the discount Stripe actually gave on the latest invoice.
+      const inv = subInvoices.get(s.id)?.find((i) => i.created <= t && (i.subtotalExcludingTax ?? 0) > 0);
+      if (inv?.subtotalExcludingTax) {
+        const off = Math.min(1, Math.max(0, (inv.discountTotal ?? 0) / inv.subtotalExcludingTax));
+        if (off > 0) {
+          v *= 1 - off;
+          notes.push(`Coupon from latest invoice: ${Math.round(off * 1000) / 10}% off`);
+        }
+      } else notes.push("Has a coupon Stripe didn't share details of (no invoice yet to read it from)");
     }
     const afterDiscount = Math.max(0, v);
     let final = afterDiscount;

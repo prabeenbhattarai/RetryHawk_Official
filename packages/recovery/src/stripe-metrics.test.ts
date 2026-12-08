@@ -238,4 +238,26 @@ describe("Stripe's definitions", () => {
     expect(m.mrrBreakdown?.map((l) => [l.id, l.mrr])).toEqual([["a", 1000], ["t", 0]]);
     expect(m.mrrBreakdown?.[1].notes[0]).toMatch(/Trial/);
   });
+  it("a 100% coupon Stripe won't share (deleted coupon) is read from the latest invoice", () => {
+    const base = { status: "active", created: ago(40), start_date: ago(40), ended_at: null, trial_end: null, cancel_at_period_end: false, currency: "aud", customer: "cus" };
+    const items = { data: [{ quantity: 1, price: { unit_amount: 1824, tax_behavior: "exclusive", recurring: { interval: "month", interval_count: 1 } } }] };
+    const paying = toSubLite({ ...base, id: "paying", items } as never);
+    // The discount points at a coupon id that isn't in the account's coupon list.
+    const free = toSubLite({ ...base, id: "free", items, discounts: [{ start: ago(40), end: null, source: { coupon: "gone_100" } }] } as never, () => undefined);
+    expect(free.unresolvedDiscount).toBe(true);
+    const freeInvoice = toInvoiceLite({
+      id: "in_free", customer: "cus", created: ago(8), status: "paid", amount_due: 0, amount_paid: 0, total: 0, total_excluding_tax: 0, subtotal: 1824, subtotal_excluding_tax: 1824,
+      total_discount_amounts: [{ amount: 1824, discount: "di_1" }], currency: "aud", attempt_count: 0, parent: { subscription_details: { subscription: "free" } },
+    } as never);
+    const m = computeStripeMetrics([paying, free], [freeInvoice, inv({ id: "in_p", subscription: "paying", currency: "AUD", amountDue: 1824, amountPaid: 1824 })], NOW, { currency: "AUD" });
+    expect(m.mrr).toBe(1824);
+    const line = m.mrrBreakdown?.find((l) => l.id === "free");
+    expect(line).toMatchObject({ list: 1824, discount: 1824, mrr: 0 });
+    expect(line?.notes.join(" ")).toMatch(/latest invoice: 100% off/);
+  });
+
+  it("an unexpanded discount id still counts as a coupon to look for", () => {
+    const s = toSubLite({ id: "s", status: "active", created: ago(5), start_date: ago(5), ended_at: null, trial_end: null, cancel_at_period_end: false, currency: "usd", customer: "c", discounts: ["di_123"], items: { data: [] } } as never);
+    expect(s.unresolvedDiscount).toBe(true);
+  });
 });
