@@ -118,7 +118,7 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
     await Promise.all(
       [...missing].slice(0, 50).map((id) =>
         s.coupons
-          .retrieve(id, req)
+          .retrieve(id, {}, req)
           .then((c) => couponById.set(id, c))
           .catch(() => null),
       ),
