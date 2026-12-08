@@ -156,10 +156,11 @@ describe("Stripe's definitions", () => {
       discounts: [{ start: ago(5), end: null, coupon: { percent_off: 10 } }, { start: ago(5), end: null, source: { coupon: { amount_off: 500 } } }, "di_unexpanded"],
       items: { data: [{ quantity: 1, price: { unit_amount: 5000, recurring: { interval: "month", interval_count: 1 } }, discounts: [{ start: ago(5), end: null, coupon: { percent_off: 50 } }] }] },
     } as never);
-    expect(s.discounts).toEqual([
-      { percentOff: 10, amountOff: null, start: ago(5), end: null },
-      { percentOff: null, amountOff: 500, start: ago(5), end: null },
-      { percentOff: null, amountOff: 2500, start: ago(5), end: null }, // 50% of that item's $50
+    expect(s.discounts?.map(({ percentOff, amountOff, monthlyOff, fromInvoice }) => ({ percentOff, amountOff, monthlyOff, fromInvoice }))).toEqual([
+      { percentOff: 10, amountOff: null, monthlyOff: undefined, fromInvoice: undefined },
+      { percentOff: null, amountOff: 500, monthlyOff: undefined, fromInvoice: undefined },
+      { percentOff: null, amountOff: null, monthlyOff: undefined, fromInvoice: true }, // an id only: read from the invoice
+      { percentOff: null, amountOff: null, monthlyOff: 2500, fromInvoice: undefined }, // 50% of that item's $50
     ]);
   });
 
@@ -224,12 +225,12 @@ describe("Stripe's definitions", () => {
     const base = { id: "s", status: "active", created: ago(10), start_date: ago(10), ended_at: null, trial_end: null, cancel_at_period_end: false, currency: "usd", discounts: [] };
     const items = { data: [{ quantity: 1, price: { unit_amount: 2000, tax_behavior: "exclusive", recurring: { interval: "month", interval_count: 1 } } }] };
     const s1 = toSubLite({ ...base, items, customer: { id: "cus_1", name: "Sam", discount: { start: ago(20), end: null, coupon: { percent_off: 10 } } } } as never);
-    expect(s1.discounts).toEqual([{ percentOff: 10, amountOff: null, start: ago(20), end: null }]);
+    expect(s1.discounts).toMatchObject([{ percentOff: 10, amountOff: null, start: ago(20), end: null }]);
     expect(s1.customerName).toBe("Sam");
     expect(computeStripeMetrics([{ ...s1 }], [], NOW).mrr).toBe(1800);
     // The subscription's own coupon wins over the customer's.
     const s2 = toSubLite({ ...base, items, discounts: [{ start: ago(5), end: null, coupon: { amount_off: 500 } }], customer: { id: "cus_1", discount: { start: ago(20), end: null, coupon: { percent_off: 10 } } } } as never);
-    expect(s2.discounts).toEqual([{ percentOff: null, amountOff: 500, start: ago(5), end: null }]);
+    expect(s2.discounts).toMatchObject([{ percentOff: null, amountOff: 500, start: ago(5), end: null }]);
   });
 
   it("lists trials in the breakdown without counting them", () => {
@@ -253,7 +254,7 @@ describe("Stripe's definitions", () => {
     expect(m.mrr).toBe(1824);
     const line = m.mrrBreakdown?.find((l) => l.id === "free");
     expect(line).toMatchObject({ list: 1824, discount: 1824, mrr: 0 });
-    expect(line?.notes.join(" ")).toMatch(/latest invoice: 100% off/);
+    expect(line?.notes.join(" ")).toMatch(/100% off, read from the latest invoice/);
   });
 
   it("an unexpanded discount id still counts as a coupon to look for", () => {
@@ -265,5 +266,121 @@ describe("Stripe's definitions", () => {
     const discounted = (created: number) => inv({ id: "i", subscription: "s1", currency: "AUD", created, amountDue: 0, amountPaid: 0, subtotalExcludingTax: 1824, discountTotal: 1824 });
     expect(computeStripeMetrics([s], [discounted(ago(10))], NOW).mrr).toBe(0);
     expect(computeStripeMetrics([s], [discounted(ago(80))], NOW).mrr).toBe(1824);
+  });
+});
+
+describe("every subscription and coupon scenario, against Stripe's MRR rules", () => {
+  // A Stripe subscription as the API returns it: A$18.24 a month unless told otherwise.
+  const raw = (o: Record<string, unknown> = {}, item: Record<string, unknown> = {}) =>
+    ({
+      id: "s", customer: "cus", status: "active", created: ago(60), start_date: ago(60), ended_at: null, trial_end: null, cancel_at_period_end: false, currency: "aud", pause_collection: null, discounts: [],
+      items: { data: [{ quantity: 1, current_period_end: ago(-20), price: { product: "prod_a", unit_amount: 1824, tax_behavior: "exclusive", recurring: { interval: "month", interval_count: 1, usage_type: "licensed" } }, discounts: [], ...item }] },
+      ...o,
+    }) as never;
+  const coupon = (c: Record<string, unknown>, when: { start?: number; end?: number | null } = {}) => ({ start: when.start ?? ago(30), end: when.end ?? null, source: { coupon: { id: "co", duration: "forever", ...c } } });
+  const mrr = (subs: SubLite[], invoices: InvoiceLite[] = [], discounts?: { recurring: boolean; oneTime: boolean }) => computeStripeMetrics(subs, invoices, NOW, { currency: "AUD", discounts });
+  const paidCycle = (o: Partial<InvoiceLite>) => inv({ subscription: "s", currency: "AUD", billingReason: "subscription_cycle", subtotal: 1824, discountTotal: 0, amountDue: 1824, amountPaid: 1824, created: ago(10), ...o });
+
+  it("forever 100% coupon: MRR 0, whatever the settings", () => {
+    const s = toSubLite(raw({ discounts: [coupon({ percent_off: 100 })] }));
+    expect(mrr([s]).mrr).toBe(0);
+    expect(mrr([s], [], { recurring: false, oneTime: false }).mrr).toBe(0);
+  });
+
+  it("repeating coupon: subtracted while it lasts, follows the 'recurring discounts' switch, gone after it ends", () => {
+    const on = toSubLite(raw({ discounts: [{ ...coupon({ percent_off: 50, duration: "repeating" }), end: ago(-30) }] }));
+    expect(mrr([on]).mrr).toBe(912);
+    expect(mrr([on], [], { recurring: false, oneTime: true }).mrr).toBe(1824);
+    const ended = toSubLite(raw({ discounts: [{ ...coupon({ percent_off: 50, duration: "repeating" }), end: ago(1) }] }));
+    expect(mrr([ended]).mrr).toBe(1824);
+  });
+
+  it("one-time coupon: follows the 'one-time discounts' switch, before and after it's used", () => {
+    const pending = toSubLite(raw({ discounts: [coupon({ percent_off: 100, duration: "once" })] }));
+    expect(mrr([pending]).mrr).toBe(0);
+    expect(mrr([pending], [], { recurring: true, oneTime: false }).mrr).toBe(1824);
+    // Used up: gone from the subscription, only this period's invoice shows it.
+    const used = toSubLite(raw());
+    const invoice = paidCycle({ discountTotal: 1824, amountDue: 0, amountPaid: 0 });
+    expect(mrr([used], [invoice]).mrr).toBe(0);
+    expect(mrr([used], [invoice], { recurring: true, oneTime: false }).mrr).toBe(1824);
+    // Last period's discount doesn't carry into this one.
+    expect(mrr([used], [{ ...invoice, created: ago(50) }]).mrr).toBe(1824);
+  });
+
+  it("deleted coupon (id only, not in the coupon list): read from the latest invoice", () => {
+    const s = toSubLite(raw({ discounts: [{ start: ago(30), end: null, source: { coupon: "deleted_co" } }] }), () => undefined);
+    expect(mrr([s], [paidCycle({ created: ago(40), discountTotal: 1824 })]).mrr).toBe(0);
+  });
+
+  it("customer coupon applies when the subscription has none", () => {
+    const s = toSubLite(raw({ customer: { id: "cus", name: "Ana", discount: coupon({ percent_off: 100 }) } }));
+    expect(mrr([s]).mrr).toBe(0);
+  });
+
+  it("coupon limited to other products takes nothing off; to this product, takes its share", () => {
+    const two = { data: [
+      { quantity: 1, price: { product: "prod_a", unit_amount: 1000, recurring: { interval: "month", interval_count: 1 } }, discounts: [] },
+      { quantity: 1, price: { product: "prod_b", unit_amount: 824, recurring: { interval: "month", interval_count: 1 } }, discounts: [] },
+    ] };
+    const other = toSubLite(raw({ items: two, discounts: [coupon({ percent_off: 100, applies_to: { products: ["prod_x"] } })] }));
+    expect(mrr([other]).mrr).toBe(1824);
+    const onlyB = toSubLite(raw({ items: two, discounts: [coupon({ percent_off: 100, applies_to: { products: ["prod_b"] } })] }));
+    expect(mrr([onlyB]).mrr).toBe(1000);
+  });
+
+  it("amount-off coupons: per invoice, spread over a yearly plan, in the subscription's currency", () => {
+    const yearly = toSubLite(raw({ discounts: [coupon({ amount_off: 1200, currency: "aud" })] }, { price: { product: "p", unit_amount: 12000, recurring: { interval: "year", interval_count: 1 } } }));
+    expect(mrr([yearly]).mrr).toBe(900); // (120 - 12) / 12
+    const usdCoupon = toSubLite(raw({ discounts: [coupon({ amount_off: 500, currency: "usd", currency_options: { aud: { amount_off: 800 } } })] }));
+    expect(mrr([usdCoupon]).mrr).toBe(1024);
+    const noAud = toSubLite(raw({ discounts: [coupon({ amount_off: 500, currency: "usd" })] }));
+    expect(mrr([noAud]).mrr).toBe(1824);
+  });
+
+  it("stacked coupons: amounts off first, then percentages", () => {
+    const s = toSubLite(raw({ discounts: [coupon({ percent_off: 50 }), coupon({ amount_off: 224, currency: "aud" })] }));
+    expect(mrr([s]).mrr).toBe(800);
+  });
+
+  it("metered items are left out; fixed items still count", () => {
+    const s = toSubLite(raw({ items: { data: [
+      { quantity: 1, price: { product: "a", unit_amount: 1824, recurring: { interval: "month", interval_count: 1, usage_type: "licensed" } }, discounts: [] },
+      { price: { product: "m", unit_amount: 5, recurring: { interval: "month", interval_count: 1, usage_type: "metered" } }, discounts: [] },
+    ] } }));
+    expect(s.meteredExcluded).toBe(true);
+    expect(mrr([s]).mrr).toBe(1824);
+  });
+
+  it("unpaid, paused and trialing subscriptions are out; past due and cancelling at period end are in", () => {
+    const subs = [
+      toSubLite(raw({ id: "unpaid", status: "unpaid" })),
+      toSubLite(raw({ id: "paused", pause_collection: { behavior: "void" } })),
+      toSubLite(raw({ id: "trial", status: "trialing", trial_end: ago(-5) })),
+      toSubLite(raw({ id: "pastdue", status: "past_due" })),
+      toSubLite(raw({ id: "leaving", cancel_at_period_end: true })),
+    ];
+    const m = mrr(subs);
+    expect(m.mrr).toBe(1824 * 2);
+    // The chart's latest day and the headline agree.
+    expect(m.dailyMrr?.at(-1)?.mrr).toBe(m.mrr);
+    expect(m.mrrBreakdown?.find((l) => l.id === "unpaid")).toMatchObject({ mrr: 0 });
+    expect(m.mrrBreakdown?.find((l) => l.id === "paused")).toMatchObject({ mrr: 0, status: "paused" });
+  });
+
+  it("checks each subscription against this period's invoice", () => {
+    const s = toSubLite(raw({ discounts: [coupon({ percent_off: 100 })] }));
+    const ok = mrr([s], [paidCycle({ discountTotal: 1824 })]);
+    expect(ok.mrrCheck).toEqual({ checked: 1, differ: 0 });
+    // Invoiced full price although RetryHawk sees a 100% coupon: flagged.
+    const off = mrr([s], [paidCycle({})]);
+    expect(off.mrrCheck).toEqual({ checked: 1, differ: 1 });
+    expect(off.mrrBreakdown?.[0].check).toMatchObject({ ok: false, invoiced: 1824, expected: 0 });
+  });
+
+  it("the user's account: A$18.24 + a 100% coupon member = A$18.24", () => {
+    const paying = toSubLite(raw({ id: "paying" }));
+    const free = toSubLite(raw({ id: "s", customer: { id: "c2", name: "Member", discount: null }, discounts: [coupon({ percent_off: 100 })] }));
+    expect(mrr([paying, free]).mrr).toBe(1824);
   });
 });

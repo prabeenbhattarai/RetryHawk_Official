@@ -43,6 +43,10 @@ export interface SubLite {
   customerName?: string | null;
   /** A coupon is attached but its details couldn't be read (e.g. deleted in Stripe): use the latest invoice's discount. */
   unresolvedDiscount?: boolean;
+  /** Collection is paused (pause_collection): Stripe takes it out of MRR. */
+  paused?: boolean;
+  /** Some items are metered usage, which Stripe leaves out of MRR. */
+  meteredExcluded?: boolean;
 }
 
 export interface DiscountLite {
@@ -51,6 +55,22 @@ export interface DiscountLite {
   amountOff: number | null;
   start: number | null;
   end: number | null;
+  /** Already worked out per month (item-level and product-restricted coupons). */
+  monthlyOff?: number;
+  /** Stripe coupon duration: forever, repeating (for some months) or once. */
+  duration?: "forever" | "repeating" | "once" | null;
+  /** Coupon details unreadable (deleted coupon): the discount comes from the latest invoice. */
+  fromInvoice?: boolean;
+  name?: string | null;
+}
+
+/**
+ * Which discounts come off MRR. Stripe always subtracts forever coupons; repeating and
+ * one-time discounts each have a switch (Billing overview > Configure) the API doesn't expose.
+ */
+export interface MrrDiscountSettings {
+  recurring: boolean;
+  oneTime: boolean;
 }
 
 export interface RefundLite {
@@ -82,6 +102,10 @@ export interface InvoiceLite {
   subtotalExcludingTax?: number | null;
   /** Total of all discounts applied on the invoice. */
   discountTotal?: number;
+  /** Before discounts, as priced (includes tax when prices include tax). */
+  subtotal?: number | null;
+  /** subscription_create | subscription_cycle | subscription_update | manual ... */
+  billingReason?: string | null;
 }
 
 const DAY = 86_400;
@@ -91,62 +115,87 @@ const BILLABLE = new Set(["active", "past_due"]);
 
 const customerId = (c: string | Stripe.Customer | Stripe.DeletedCustomer | null) => (typeof c === "string" ? c : (c?.id ?? ""));
 
-type CouponLike = { percent_off?: number | null; amount_off?: number | null };
+type CouponLike = {
+  id?: string;
+  name?: string | null;
+  percent_off?: number | null;
+  amount_off?: number | null;
+  currency?: string | null;
+  currency_options?: Record<string, { amount_off?: number | null }> | null;
+  duration?: string | null;
+  applies_to?: { products?: string[] } | null;
+};
 export type CouponLookup = (id: string) => CouponLike | undefined;
 
-/** A coupon from an expanded Stripe discount (older API: discount.coupon; newer: discount.source.coupon, often just an id). */
-function discountLite(d: unknown, lookup?: CouponLookup): DiscountLite | "unresolved" | null {
-  // An unexpanded discount id: there is a coupon, but nothing to read.
-  if (typeof d === "string") return "unresolved";
-  if (!d) return null;
-  const x = d as { start?: number | null; end?: number | null; coupon?: unknown; source?: { coupon?: unknown } };
-  const raw = (x.coupon ?? x.source?.coupon) as CouponLike | string | undefined;
-  const coupon = typeof raw === "string" ? lookup?.(raw) : raw;
-  if (!coupon) return "unresolved";
-  if (!coupon.percent_off && !coupon.amount_off) return null;
-  return { percentOff: coupon.percent_off ?? null, amountOff: coupon.amount_off ?? null, start: x.start ?? null, end: x.end ?? null };
+type ReadDiscount = { d: DiscountLite; products: string[] | null } | null;
+
+/**
+ * A coupon from a Stripe discount (older API: discount.coupon; newer: discount.source.coupon,
+ * often just an id, looked up in `lookup`). Unreadable coupons come back as `fromInvoice`.
+ */
+function discountLite(raw: unknown, currency: string, lookup?: CouponLookup): ReadDiscount {
+  if (!raw) return null;
+  const x = (typeof raw === "string" ? {} : raw) as { start?: number | null; end?: number | null; coupon?: unknown; source?: { coupon?: unknown } };
+  const ref = (x.coupon ?? x.source?.coupon) as CouponLike | string | undefined;
+  const coupon = typeof ref === "string" ? lookup?.(ref) : ref;
+  const when = { start: x.start ?? null, end: x.end ?? null };
+  if (!coupon) return { d: { percentOff: null, amountOff: null, ...when, fromInvoice: true, duration: x.end ? "repeating" : null }, products: null };
+  const duration = coupon.duration === "forever" || coupon.duration === "repeating" || coupon.duration === "once" ? coupon.duration : null;
+  let amountOff = coupon.amount_off ?? null;
+  // Amount-off coupons are in one currency, with optional amounts for others.
+  if (amountOff && coupon.currency && coupon.currency.toUpperCase() !== currency) amountOff = coupon.currency_options?.[currency.toLowerCase()]?.amount_off ?? null;
+  if (!coupon.percent_off && !amountOff) return null;
+  const products = coupon.applies_to?.products?.length ? coupon.applies_to.products : null;
+  return { d: { percentOff: coupon.percent_off ?? null, amountOff, ...when, duration, name: coupon.name ?? coupon.id ?? null }, products };
 }
 
+const productId = (p: unknown) => (typeof p === "string" ? p : ((p as { id?: string } | null)?.id ?? ""));
+
 export function toSubLite(s: Stripe.Subscription, coupons?: CouponLookup): SubLite {
-  let period = 0;
-  let monthly = 0;
+  const currency = s.currency.toUpperCase();
   let usageBased = false;
   let taxInclusive = false;
+  let meteredExcluded = false;
   let monthsPerPeriod = 1;
-  const discounts: DiscountLite[] = [];
-  let unresolved = false;
-  const read = (d: unknown) => {
-    const l = discountLite(d, coupons);
-    if (l === "unresolved") unresolved = true;
-    return l === "unresolved" ? null : l;
-  };
-  for (const d of (s as { discounts?: unknown[] }).discounts ?? []) {
-    const l = read(d);
-    if (l) discounts.push(l);
-  }
-  // A coupon on the customer applies to their subscriptions unless the subscription has its own.
-  const cust = typeof s.customer === "object" && s.customer && !("deleted" in s.customer && s.customer.deleted) ? (s.customer as Stripe.Customer) : null;
-  if (!discounts.length && !unresolved && cust?.discount) {
-    const l = read(cust.discount);
-    if (l) discounts.push(l);
-  }
+  type Item = { period: number; monthly: number; product: string; discounts: unknown[] };
+  const items: Item[] = [];
   s.items.data.forEach((it, idx) => {
     const r = it.price.recurring;
     if (!r) return;
-    if (r.usage_type === "metered" || it.price.unit_amount == null) usageBased = true;
-    if (it.price.tax_behavior === "inclusive") taxInclusive = true;
-    const amount = (it.price.unit_amount ?? 0) * (it.quantity ?? 1);
-    const months = (r.interval === "year" ? 12 : r.interval === "month" ? 1 : r.interval === "week" ? 12 / 52 : 1 / 30) * (r.interval_count || 1);
-    if (idx === 0) monthsPerPeriod = months;
-    period += amount;
-    monthly += amount / months;
-    for (const d of (it as { discounts?: unknown[] }).discounts ?? []) {
-      const l = read(d);
-      // Item-level percent discounts only apply to that item: scale them to the subscription.
-      if (l?.percentOff && amount > 0) discounts.push({ ...l, percentOff: null, amountOff: Math.round((amount * l.percentOff) / 100) });
-      else if (l) discounts.push(l);
+    // Stripe leaves metered usage out of MRR.
+    if (r.usage_type === "metered") {
+      meteredExcluded = true;
+      return;
     }
+    // Tiered prices have no single amount: MRR comes from the latest invoice.
+    if (it.price.unit_amount == null) usageBased = true;
+    if (it.price.tax_behavior === "inclusive") taxInclusive = true;
+    const period = (it.price.unit_amount ?? 0) * (it.quantity ?? 1);
+    const months = (r.interval === "year" ? 12 : r.interval === "month" ? 1 : r.interval === "week" ? 12 / 52 : 1 / 30) * (r.interval_count || 1);
+    if (idx === 0 || !items.length) monthsPerPeriod = months;
+    items.push({ period, monthly: period / months, product: productId(it.price.product), discounts: (it as { discounts?: unknown[] }).discounts ?? [] });
   });
+  const monthly = items.reduce((a, i) => a + i.monthly, 0);
+
+  const discounts: DiscountLite[] = [];
+  /** A coupon limited to some products only takes money off those items. */
+  const add = (r: ReadDiscount, scope: Item[]) => {
+    if (!r) return;
+    const { d, products } = r;
+    const hit = products ? scope.filter((i) => products.includes(i.product)) : scope;
+    const base = hit.reduce((a, i) => a + i.monthly, 0);
+    if (d.fromInvoice || (!products && scope === items)) return void discounts.push(d);
+    if (!base) return;
+    const off = d.percentOff ? (base * d.percentOff) / 100 : Math.min(base, (d.amountOff ?? 0) / monthsPerPeriod);
+    discounts.push({ ...d, percentOff: null, amountOff: null, monthlyOff: off, name: d.percentOff ? `${d.name ?? "coupon"} (${d.percentOff}% off ${products ? "some products" : "one item"})` : d.name });
+  };
+  const own = (s as { discounts?: unknown[] }).discounts ?? [];
+  for (const d of own) add(discountLite(d, currency, coupons), items);
+  // A coupon on the customer applies to their subscriptions unless the subscription has its own.
+  const cust = typeof s.customer === "object" && s.customer && !("deleted" in s.customer && s.customer.deleted) ? (s.customer as Stripe.Customer) : null;
+  if (!own.length && cust?.discount) add(discountLite(cust.discount, currency, coupons), items);
+  for (const it of items) for (const d of it.discounts) add(discountLite(d, currency, coupons), [it]);
+
   const periodEnds = s.items.data.map((it) => (it as { current_period_end?: number }).current_period_end).filter((n): n is number => typeof n === "number");
   return {
     id: s.id,
@@ -157,15 +206,17 @@ export function toSubLite(s: Stripe.Subscription, coupons?: CouponLookup): SubLi
     trialEnd: s.trial_end ?? null,
     periodEnd: periodEnds.length ? Math.min(...periodEnds) : null,
     cancelAtPeriodEnd: s.cancel_at_period_end,
-    currency: s.currency.toUpperCase(),
-    periodAmount: Math.round(period),
+    currency,
+    periodAmount: Math.round(items.reduce((a, i) => a + i.period, 0)),
     monthlyAmount: Math.round(monthly),
     discounts,
     usageBased,
     monthsPerPeriod,
     taxInclusive,
     customerName: cust?.name || cust?.email || null,
-    ...(unresolved ? { unresolvedDiscount: true } : {}),
+    ...(discounts.some((d) => d.fromInvoice) ? { unresolvedDiscount: true } : {}),
+    ...(s.pause_collection ? { paused: true } : {}),
+    ...(meteredExcluded ? { meteredExcluded: true } : {}),
   };
 }
 
@@ -191,6 +242,8 @@ export function toInvoiceLite(i: Stripe.Invoice): InvoiceLite {
     periodEnd: i.period_end ?? null,
     subtotalExcludingTax: i.subtotal_excluding_tax ?? i.subtotal ?? null,
     discountTotal: (i.total_discount_amounts ?? []).reduce((a, d) => a + (d.amount ?? 0), 0),
+    subtotal: i.subtotal ?? null,
+    billingReason: i.billing_reason ?? null,
   };
 }
 
@@ -210,12 +263,16 @@ export interface MrrLine {
   tax: number;
   mrr: number;
   notes: string[];
+  /** This period's invoice compared with RetryHawk's figure (before tax handling and MRR settings). */
+  check?: { ok: boolean; invoiced: number; expected: number; at: number };
 }
 
 export interface StripeMetrics {
   currency: string;
   /** Each subscription's part of MRR (largest first, up to 200). */
   mrrBreakdown?: MrrLine[];
+  /** How many subscriptions were checked against their latest invoice, and how many differ. */
+  mrrCheck?: { checked: number; differ: number };
   /** MRR at the end of each day, oldest first, in the account's time zone. */
   dailyMrr?: { date: string; mrr: number }[];
   /** Time zone the calendar months are counted in (the Stripe account's). */
@@ -288,6 +345,8 @@ export interface MetricsOptions {
   fx?: Record<string, number>;
   /** How many days of daily MRR to return (default 400). */
   dailyDays?: number;
+  /** Match the Stripe account's MRR settings for repeating and one-time discounts (default: both subtracted). */
+  discounts?: MrrDiscountSettings;
 }
 
 /** "2026-12" for a moment, in a time zone. */
@@ -319,8 +378,18 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
   }
   for (const list of subInvoices.values()) list.sort((a, b) => b.created - a.created);
 
+  // Unpaid and paused subscriptions leave MRR (Stripe counts them as churn) from when that happened.
+  const inactiveFrom = new Map<string, number>();
+  for (const s of subs) {
+    if (s.endedAt !== null) continue;
+    if (s.status === "unpaid") inactiveFrom.set(s.id, subInvoices.get(s.id)?.find((i) => i.status === "open" || i.status === "uncollectible")?.created ?? now - DAY);
+    else if (s.status === "paused") inactiveFrom.set(s.id, s.trialEnd ?? now - DAY);
+    else if (s.paused) inactiveFrom.set(s.id, now - DAY);
+  }
+  const billable = (s: SubLite, t: number) => billableAt(s, t) && !(inactiveFrom.has(s.id) && t >= inactiveFrom.get(s.id)!);
+
   /** One subscription's monthly amount at a moment: list price, after discounts, after tax (its currency). */
-  const monthlyParts = (s: SubLite, t: number) => {
+  const monthlyParts = (s: SubLite, t: number, all = false) => {
     const notes: string[] = [];
     if (s.usageBased) {
       const inv = subInvoices.get(s.id)?.find((i) => i.created <= t);
@@ -330,33 +399,55 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
       const final = Math.max(0, Math.round(amount / Math.max(days / 30.44, 1 / 30)));
       return { list: final, afterDiscount: final, final, notes: ["Usage-based: from the latest invoice"] };
     }
+    const set = opts.discounts ?? { recurring: true, oneTime: true };
+    const money = (m: number) => (m / unit(s.currency)).toFixed(2);
+    const label = (d: DiscountLite) => (d.name ? `"${d.name}"` : "Coupon");
+    const kind = (d: DiscountLite) => (d.duration === "once" ? "one-time" : d.duration === "repeating" || (d.duration == null && d.end !== null) ? "repeating" : "forever");
+    /** Stripe's MRR settings: forever coupons always count, the others follow the switches. */
+    const counts = (d: DiscountLite) => (all ? true : kind(d) === "one-time" ? set.oneTime : kind(d) === "repeating" ? set.recurring : true);
+    const live = (s.discounts ?? []).filter((d) => (d.start ?? 0) <= t && (d.end === null || d.end > t));
     let v = s.monthlyAmount;
-    for (const d of s.discounts ?? []) {
-      if ((d.start ?? 0) > t || (d.end !== null && d.end <= t)) continue;
-      if (d.amountOff) {
-        v -= d.amountOff / (s.monthsPerPeriod || 1);
-        notes.push(`Coupon: ${(d.amountOff / 100).toFixed(2)} off`);
+    for (const d of live) {
+      if (d.fromInvoice || d.percentOff) continue;
+      if (!counts(d)) {
+        notes.push(`${label(d)} (${kind(d)}) not subtracted, per your MRR settings`);
+        continue;
       }
+      const off = d.monthlyOff ?? (d.amountOff ?? 0) / (s.monthsPerPeriod || 1);
+      v -= off;
+      notes.push(`${label(d)}: ${money(off)} off a month (${kind(d)})`);
     }
-    for (const d of s.discounts ?? []) {
-      if ((d.start ?? 0) > t || (d.end !== null && d.end <= t)) continue;
-      if (d.percentOff) {
-        v *= 1 - d.percentOff / 100;
-        notes.push(`Coupon: ${d.percentOff}% off`);
+    for (const d of live) {
+      if (!d.percentOff) continue;
+      if (!counts(d)) {
+        notes.push(`${label(d)} ${d.percentOff}% off (${kind(d)}) not subtracted, per your MRR settings`);
+        continue;
       }
+      v *= 1 - d.percentOff / 100;
+      notes.push(`${label(d)}: ${d.percentOff}% off (${kind(d)})`);
     }
-    if (s.unresolvedDiscount || !s.discounts?.length) {
-      // No coupon we can read (deleted coupon, one-time coupon, or a discount put on the invoice
-      // itself): apply the discount Stripe actually gave on the invoice for the current period.
-      const inv = subInvoices.get(s.id)?.find((i) => i.created <= t && (i.subtotalExcludingTax ?? 0) > 0);
-      const current = inv && (s.unresolvedDiscount || t - inv.created <= ((s.monthsPerPeriod || 1) * 31 + 3) * DAY);
-      if (inv?.subtotalExcludingTax && current) {
-        const off = Math.min(1, Math.max(0, (inv.discountTotal ?? 0) / inv.subtotalExcludingTax));
-        if (off > 0) {
-          v *= 1 - off;
-          notes.push(`Coupon from latest invoice: ${Math.round(off * 1000) / 10}% off`);
-        }
-      } else if (s.unresolvedDiscount) notes.push("Has a coupon Stripe didn't share details of (no invoice yet to read it from)");
+    // Discounts whose details aren't readable, and one-time discounts already used up, show
+    // only on the invoice: take the share Stripe actually discounted on this period's invoice.
+    const invoiceOff = () => {
+      const inv = subInvoices.get(s.id)?.find((i) => i.created <= t && (i.subtotal ?? i.subtotalExcludingTax ?? 0) > 0);
+      const base = inv?.subtotal ?? inv?.subtotalExcludingTax ?? 0;
+      return inv && base ? { inv, off: Math.min(1, Math.max(0, (inv.discountTotal ?? 0) / base)) } : null;
+    };
+    const hidden = live.find((d) => d.fromInvoice);
+    if (hidden) {
+      const r = invoiceOff();
+      if (!counts(hidden)) notes.push(`Coupon (${kind(hidden)}) not subtracted, per your MRR settings`);
+      else if (r && r.off > 0) {
+        v *= 1 - r.off;
+        notes.push(`Coupon (details not shared by Stripe, likely deleted): ${Math.round(r.off * 1000) / 10}% off, read from the latest invoice`);
+      } else notes.push("Has a coupon Stripe didn't share details of, and no discounted invoice to read it from");
+    } else if (!live.length) {
+      const r = invoiceOff();
+      const current = r && r.off > 0 && t - r.inv.created <= ((s.monthsPerPeriod || 1) * 31 + 3) * DAY;
+      if (current && (all || set.oneTime)) {
+        v *= 1 - r.off;
+        notes.push(`One-time discount on this period's invoice: ${Math.round(r.off * 1000) / 10}% off`);
+      } else if (current) notes.push(`This period's invoice had a one-time discount (${Math.round(r.off * 1000) / 10}% off), not subtracted per your MRR settings`);
     }
     const afterDiscount = Math.max(0, v);
     let final = afterDiscount;
@@ -381,14 +472,15 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
   const all = new Set([...subs.map((s) => s.currency), ...invoices.map((i) => i.currency), currency]);
   const c = (minor: number, from: string) => convertMinor(minor, from, currency, opts.fx);
 
-  const mrrAt = (t: number) => subs.filter((s) => billableAt(s, t)).reduce((a, s) => a + c(monthlyAt(s, t), s.currency), 0);
+  const mrrAt = (t: number) => subs.filter((s) => billable(s, t)).reduce((a, s) => a + c(monthlyAt(s, t), s.currency), 0);
 
-  const live = subs.filter((s) => BILLABLE.has(s.status) && (s.endedAt === null || s.endedAt > now));
-  const mrr = live.filter((s) => s.trialEnd === null || s.trialEnd <= now).reduce((a, s) => a + c(monthlyAt(s, now), s.currency), 0);
+  const live = subs.filter((s) => BILLABLE.has(s.status) && !s.paused && (s.endedAt === null || s.endedAt > now));
+  // One rule everywhere: the MRR card, the daily chart and the breakdown add up the same way.
+  const mrr = mrrAt(now);
   const payingCustomers = new Set(live.map((s) => s.customer)).size;
 
   const t30 = now - 30 * DAY;
-  const billable30 = subs.filter((s) => billableAt(s, t30));
+  const billable30 = subs.filter((s) => billable(s, t30));
   const churned30 = subs.filter((s) => s.endedAt !== null && s.endedAt > t30 && s.endedAt <= now && s.created <= s.endedAt).length;
 
   // Revenue: paid invoices without tax, minus refunds made in the same window.
@@ -430,29 +522,55 @@ export function computeStripeMetrics(subs: SubLite[], invoices: InvoiceLite[], n
   const firsts = [...subs.map((s) => s.created), ...invoices.map((i) => i.created)];
 
   // Every subscription and what it adds to MRR, so it can be checked against Stripe line by line.
-  const mrrBreakdown = subs
-    .filter((s) => (BILLABLE.has(s.status) || s.status === "trialing") && (s.endedAt === null || s.endedAt > now))
-    .map((s) => {
+  /** What Stripe invoiced this period against what RetryHawk expects it to charge. */
+  const invoiceCheck = (s: SubLite) => {
+    if (s.usageBased || s.meteredExcluded || !billable(s, now)) return undefined;
+    const inv = subInvoices.get(s.id)?.find((i) => i.created <= now && (i.billingReason === "subscription_cycle" || i.billingReason === "subscription_create") && i.subtotal != null);
+    if (!inv || now - inv.created > ((s.monthsPerPeriod || 1) * 31 + 3) * DAY) return undefined;
+    const invoiced = Math.max(0, (inv.subtotal ?? 0) - (inv.discountTotal ?? 0));
+    const expected = Math.round(monthlyParts(s, now, true).afterDiscount * (s.monthsPerPeriod || 1));
+    return { ok: Math.abs(invoiced - expected) <= Math.max(2, expected * 0.01), invoiced: c(invoiced, s.currency), expected: c(expected, s.currency), at: inv.created };
+  };
+
+  // Every subscription and what it adds to MRR, so it can be checked against Stripe line by line.
+  const shown = new Set([...BILLABLE, "trialing", "unpaid", "paused"]);
+  const lines = subs
+    .filter((s) => shown.has(s.status) && (s.endedAt === null || s.endedAt > now))
+    .map((s): MrrLine => {
       const p = monthlyParts(s, now);
       const trial = s.trialEnd !== null && s.trialEnd > now;
+      const counted = billable(s, now);
+      const why = trial
+        ? "Trial: not counted until it ends"
+        : s.status === "unpaid"
+          ? "Unpaid: Stripe counts it as churned, not in MRR"
+          : s.status === "paused" || s.paused
+            ? "Paused: not in MRR while paused"
+            : null;
+      const notes = [...(why ? [why] : []), ...p.notes, ...(s.meteredExcluded ? ["Metered usage left out, as Stripe does"] : []), ...(s.currency !== currency ? [`Converted from ${s.currency}`] : [])];
+      const check = invoiceCheck(s);
+      if (check && !check.ok) notes.push("Differs from this period's invoice: a plan, quantity or coupon change since then?");
       return {
         id: s.id,
         customer: s.customerName || s.customer,
-        status: s.status,
+        status: s.paused && s.status === "active" ? "paused" : s.status,
         list: c(p.list, s.currency),
         discount: c(p.list - p.afterDiscount, s.currency),
         tax: c(p.afterDiscount - p.final, s.currency),
-        mrr: trial ? 0 : c(p.final, s.currency),
-        notes: trial ? ["Trial: not counted until it ends", ...p.notes] : s.currency !== currency ? [...p.notes, `Converted from ${s.currency}`] : p.notes,
+        mrr: counted ? c(p.final, s.currency) : 0,
+        notes,
+        ...(check ? { check } : {}),
       };
     })
-    .sort((a, b) => b.mrr - a.mrr || b.list - a.list)
-    .slice(0, 200);
+    .sort((a, b) => b.mrr - a.mrr || b.list - a.list);
+  const mrrBreakdown = lines.slice(0, 200);
+  const mrrCheck = { checked: lines.filter((l) => l.check).length, differ: lines.filter((l) => l.check && !l.check.ok).length };
 
   return {
     currency,
     timeZone: tz,
     mrrBreakdown,
+    mrrCheck,
     dailyMrr: (() => {
       // MRR at the end of each day, for the overview charts (same rule as the monthly view).
       const out: { date: string; mrr: number }[] = [];

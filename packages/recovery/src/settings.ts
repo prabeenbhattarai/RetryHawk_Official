@@ -9,6 +9,8 @@ export interface MerchantSettings {
   sendingDomain: { domain: string; status: "verified" | "pending" | "unverified"; records: { type: string; host: string; value: string; status: "verified" | "pending" }[] };
   notifications: { slackChannel: string; weeklyReport: boolean; highValueThreshold: number; dailyDigest: boolean };
   retry: { respectQuietHours: boolean; paydayAware: boolean };
+  /** Match the Stripe account's MRR settings (Billing overview > Configure), which the API doesn't expose. */
+  mrr: { recurringDiscounts: boolean; oneTimeDiscounts: boolean };
   onboarded: boolean;
 }
 
@@ -19,6 +21,7 @@ export function defaultSettings(merchantName: string): MerchantSettings {
     sendingDomain: { domain: "", status: "unverified", records: [] },
     notifications: { slackChannel: "", weeklyReport: true, highValueThreshold: 30000, dailyDigest: false },
     retry: { respectQuietHours: true, paydayAware: true },
+    mrr: { recurringDiscounts: true, oneTimeDiscounts: true },
     onboarded: true,
   };
 }
@@ -31,6 +34,7 @@ export function readSettings(m: { name: string; settings: unknown }): MerchantSe
     sendingDomain: { ...d.sendingDomain, ...(s.sendingDomain ?? {}) },
     notifications: { ...d.notifications, ...(s.notifications ?? {}) },
     retry: { ...d.retry, ...(s.retry ?? {}) },
+    mrr: { ...d.mrr, ...(s.mrr ?? {}) },
     onboarded: s.onboarded ?? d.onboarded,
   };
 }

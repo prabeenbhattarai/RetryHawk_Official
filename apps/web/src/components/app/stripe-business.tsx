@@ -11,12 +11,14 @@ import { ago, money, pct } from "@/lib/format";
 
 import { StripeOverviewCards, type DayActivity } from "./stripe-overview-cards";
 
-type MrrLine = { id: string; customer: string; status: string; list: number; discount: number; tax: number; mrr: number; notes: string[] };
+type MrrLine = { id: string; customer: string; status: string; list: number; discount: number; tax: number; mrr: number; notes: string[]; check?: { ok: boolean; invoiced: number; expected: number; at: number } };
+type MrrSettings = { recurringDiscounts: boolean; oneTimeDiscounts: boolean };
 
 type Metrics = {
   currency: string;
   dailyMrr?: { date: string; mrr: number }[];
   mrrBreakdown?: MrrLine[];
+  mrrCheck?: { checked: number; differ: number };
   timeZone?: string;
   mixedCurrencies: boolean;
   mrr: number;
@@ -44,13 +46,15 @@ type Overview =
   | { state: "not_connected" }
   | { state: "no_key"; message: string }
   | { state: "error"; message: string; account: string }
-  | { state: "ready"; account: string; livemode: boolean; computedAt: string; metrics: Metrics; truncated: boolean; stale?: string; activity?: DayActivity[] };
+  | { state: "ready"; account: string; livemode: boolean; computedAt: string; metrics: Metrics; mrrSettings?: MrrSettings; truncated: boolean; stale?: string; activity?: DayActivity[] };
 
 const monthLong = (m: string) => new Date(`${m}-15T00:00:00Z`).toLocaleDateString("en-US", { month: "long", year: "numeric", timeZone: "UTC" });
 
 export function StripeBusiness() {
   const { data, setData } = useApi<Overview>("/api/stripe/overview");
   const [refreshing, setRefreshing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   async function refresh() {
     setRefreshing(true);
@@ -58,6 +62,18 @@ export function StripeBusiness() {
       setData(await api<Overview>("/api/stripe/overview?refresh=1"));
     } finally {
       setRefreshing(false);
+    }
+  }
+
+  async function saveSettings(next: MrrSettings) {
+    setSaving(true);
+    setSaveError(null);
+    try {
+      setData(await api<Overview>("/api/stripe/overview", { method: "PATCH", body: JSON.stringify(next) }));
+    } catch (e) {
+      setSaveError(e instanceof Error ? e.message : "Couldn't save");
+    } finally {
+      setSaving(false);
     }
   }
 
@@ -143,10 +159,39 @@ export function StripeBusiness() {
       </p>
 
       {m.mrrBreakdown && m.mrrBreakdown.length > 0 && (
-        <details className="mt-3 rounded-2xl border border-line bg-surface shadow-card">
+        <details className="mt-3 rounded-2xl border border-line bg-surface shadow-card" open={!!m.mrrCheck?.differ || undefined}>
           <summary className="cursor-pointer px-5 py-3 text-[13px] font-semibold text-ink">
             How your MRR of {money(m.mrr, cur, { cents: true })} is calculated <span className="font-normal text-muted">· {m.mrrBreakdown.length} subscription{m.mrrBreakdown.length === 1 ? "" : "s"}, compare with Stripe line by line</span>
+            {m.mrrCheck && m.mrrCheck.checked > 0 && (
+              <span className={cn("ml-2 rounded-full px-2 py-0.5 text-[11px] font-medium", m.mrrCheck.differ ? "bg-amber-soft text-[#8a5a0c]" : "bg-forest/10 text-forest")}>
+                {m.mrrCheck.differ ? `${m.mrrCheck.differ} of ${m.mrrCheck.checked} differ from their latest invoice` : `All ${m.mrrCheck.checked} match their latest invoice`}
+              </span>
+            )}
           </summary>
+          {data.mrrSettings && (
+            <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-line px-5 py-3 text-[12px] text-ink-2">
+              <span className="text-muted">Match your Stripe MRR settings (Stripe: Billing › Overview › Configure). Forever coupons are always subtracted.</span>
+              {(
+                [
+                  ["recurringDiscounts", "Subtract repeating discounts"],
+                  ["oneTimeDiscounts", "Subtract one-time discounts"],
+                ] as const
+              ).map(([k, label]) => (
+                <label key={k} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    className="size-3.5 accent-forest"
+                    checked={data.mrrSettings![k]}
+                    disabled={saving}
+                    onChange={(e) => saveSettings({ ...data.mrrSettings!, [k]: e.target.checked })}
+                  />
+                  {label}
+                </label>
+              ))}
+              {saving && <span className="text-faint">Recalculating…</span>}
+              {saveError && <span className="text-[#8a5a0c]">{saveError}</span>}
+            </div>
+          )}
           <div className="overflow-x-auto border-t border-line">
             <table className="w-full text-[12px]">
               <thead className="bg-paper-2/50 text-left text-[11px] text-muted">
@@ -157,12 +202,13 @@ export function StripeBusiness() {
                   <th className="py-2 text-right font-medium">Coupon</th>
                   <th className="py-2 text-right font-medium">Tax removed</th>
                   <th className="py-2 text-right font-medium">MRR</th>
+                  <th className="py-2 text-right font-medium" title="What Stripe invoiced for this period, after discounts">Last invoice</th>
                   <th className="px-5 py-2 font-medium">Notes</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-line">
                 {m.mrrBreakdown.map((l) => (
-                  <tr key={l.id} className={cn(l.mrr === 0 && "text-faint")}>
+                  <tr key={l.id} className={cn(l.mrr === 0 && "text-faint", l.check && !l.check.ok && "bg-amber-soft/60")}>
                     <td className="px-5 py-2">
                       <div className="font-medium">{l.customer}</div>
                       <div className="font-mono text-[10px] text-faint">{l.id}</div>
@@ -172,6 +218,15 @@ export function StripeBusiness() {
                     <td className="py-2 text-right num">{l.discount ? `−${money(l.discount, cur, { cents: true })}` : "–"}</td>
                     <td className="py-2 text-right num">{l.tax ? `−${money(l.tax, cur, { cents: true })}` : "–"}</td>
                     <td className="py-2 text-right font-semibold num">{money(l.mrr, cur, { cents: true })}</td>
+                    <td className="py-2 text-right num" title={l.check ? `RetryHawk expects ${money(l.check.expected, cur, { cents: true })} a period` : "No invoice for this period to compare"}>
+                      {l.check ? (
+                        <span className={l.check.ok ? "text-forest" : "font-semibold text-[#8a5a0c]"}>
+                          {money(l.check.invoiced, cur, { cents: true })} {l.check.ok ? "✓" : "≠"}
+                        </span>
+                      ) : (
+                        "–"
+                      )}
+                    </td>
                     <td className="px-5 py-2 text-muted">{l.notes.join(" · ") || "–"}</td>
                   </tr>
                 ))}
@@ -182,7 +237,7 @@ export function StripeBusiness() {
                     Total MRR
                   </td>
                   <td className="py-2 text-right num">{money(m.mrr, cur, { cents: true })}</td>
-                  <td />
+                  <td colSpan={2} />
                 </tr>
               </tfoot>
             </table>
