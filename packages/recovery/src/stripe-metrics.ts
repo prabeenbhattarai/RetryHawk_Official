@@ -271,6 +271,8 @@ export interface StripeMetrics {
   currency: string;
   /** Each subscription's part of MRR (largest first, up to 200). */
   mrrBreakdown?: MrrLine[];
+  /** "stripe" when MRR, ARR and subscribers come from Stripe's Metrics API (exact); else RetryHawk's own calculation. */
+  mrrSource?: "stripe" | "retryhawk";
   /** How many subscriptions were checked against their latest invoice, and how many differ. */
   mrrCheck?: { checked: number; differ: number };
   /** MRR at the end of each day, oldest first, in the account's time zone. */

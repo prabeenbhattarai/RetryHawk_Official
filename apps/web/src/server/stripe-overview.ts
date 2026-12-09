@@ -1,6 +1,6 @@
 import "server-only";
 import { prisma } from "@retryhawk/db";
-import { readSettings, computeStripeMetrics, dailyActivity, settlementRates, stripe, stripeAccountOpts, toChargeLite, toInvoiceLite, toRefundLite, toSubLite, type DayActivity, type StripeMetrics } from "@retryhawk/recovery";
+import { officialStripeMetrics, readSettings, computeStripeMetrics, dailyActivity, settlementRates, stripe, stripeAccountOpts, toChargeLite, toInvoiceLite, toRefundLite, toSubLite, type DayActivity, type StripeMetrics } from "@retryhawk/recovery";
 import type Stripe from "stripe";
 import { requireMerchant, requireWriter } from "./session";
 
@@ -84,7 +84,8 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
   // Changing the MRR settings changes the numbers: part of the cache key.
   const cacheKey = `${conn.externalAccountId}:${conn.livemode ? "live" : "test"}:d${mrrSettings.recurringDiscounts ? 1 : 0}${mrrSettings.oneTimeDiscounts ? 1 : 0}`;
   // Snapshots from before the daily payment figures existed are recomputed.
-  const usable = cached && cached.accountId === cacheKey && Array.isArray((cached.data as { activity?: unknown }).activity);
+  // Snapshots from before Stripe's own MRR was read are recomputed too.
+  const usable = cached && cached.accountId === cacheKey && Array.isArray((cached.data as { activity?: unknown }).activity) && !!(cached.data as { metrics?: { mrrSource?: string } }).metrics?.mrrSource;
   // Refresh at most once a minute per company: each one reads thousands of Stripe records.
   if (opts.refresh && usable && Date.now() - cached.computedAt.getTime() < 60_000) opts = { ...opts, refresh: false };
   // A webhook since the snapshot means Stripe has newer data than we do.
@@ -149,6 +150,23 @@ async function overviewFor(merchantId: string, opts: { refresh?: boolean }): Pro
         discounts: { recurring: mrrSettings.recurringDiscounts, oneTime: mrrSettings.oneTimeDiscounts },
       },
     );
+    // Stripe's own MRR, ARR and subscriber count, so the numbers are Stripe's, not an estimate.
+    const official = await officialStripeMetrics(conn.externalAccountId, { currency: accountCurrency, timeZone }).catch((e) => {
+      console.warn("[stripe overview] Stripe metrics unavailable, using RetryHawk's calculation:", e instanceof Error ? e.message : e);
+      return null;
+    });
+    metrics.mrrSource = official ? "stripe" : "retryhawk";
+    if (official) {
+      const at30 = official.dailyMrr.at(-31)?.mrr ?? metrics.mrrPrev30;
+      Object.assign(metrics, {
+        mrrSource: "stripe",
+        mrr: official.mrr,
+        arr: official.arr,
+        mrrPrev30: at30,
+        dailyMrr: official.dailyMrr,
+        ...(official.activeSubscribers !== null ? { payingCustomers: official.activeSubscribers, arpu: official.activeSubscribers ? Math.round(official.mrr / official.activeSubscribers) : 0 } : {}),
+      });
+    }
     const snap: Snapshot = { metrics, activity, truncated: subs.length >= MAX_SUBS || invoices.length >= MAX_INVOICES || charges.length >= MAX_CHARGES };
     const computedAt = new Date();
     const day = new Date(computedAt.toISOString().slice(0, 10));

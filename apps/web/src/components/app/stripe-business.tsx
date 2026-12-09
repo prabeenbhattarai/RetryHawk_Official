@@ -19,6 +19,7 @@ type Metrics = {
   dailyMrr?: { date: string; mrr: number }[];
   mrrBreakdown?: MrrLine[];
   mrrCheck?: { checked: number; differ: number };
+  mrrSource?: "stripe" | "retryhawk";
   timeZone?: string;
   mixedCurrencies: boolean;
   mrr: number;
@@ -151,14 +152,10 @@ export function StripeBusiness() {
         />
       </div>
 
-      <p className="mt-2 text-[11px] text-faint">
-        {m.trackingSince ? `Stripe history from ${new Date(m.trackingSince).toLocaleDateString("en-US", { month: "long", year: "numeric" })}. ` : "No Stripe history yet. "}
-        Calculated like Stripe&apos;s billing analytics: MRR after coupons and without tax, revenue without tax and net of refunds, months in {m.timeZone && m.timeZone !== "UTC" ? m.timeZone.replace(/_/g, " ") : "UTC"} time. Hover a number for its definition.{" "}
-        {m.mixedCurrencies && `Shown in ${cur}; other currencies converted at approximate rates. `}
-        {data.truncated && "Very large account: the newest 5,000 subscriptions and 10,000 invoices are included."}
-      </p>
+      {data.truncated && <p className="mt-2 text-[11px] text-faint">Very large account: the newest 5,000 subscriptions and 10,000 invoices are included.</p>}
 
-      {m.mrrBreakdown && m.mrrBreakdown.length > 0 && (
+      {/* Only when Stripe's own MRR couldn't be read: show how RetryHawk worked it out. */}
+      {m.mrrSource !== "stripe" && m.mrrBreakdown && m.mrrBreakdown.length > 0 && (
         <details className="mt-3 rounded-2xl border border-line bg-surface shadow-card" open={!!m.mrrCheck?.differ || undefined}>
           <summary className="cursor-pointer px-5 py-3 text-[13px] font-semibold text-ink">
             How your MRR of {money(m.mrr, cur, { cents: true })} is calculated <span className="font-normal text-muted">· {m.mrrBreakdown.length} subscription{m.mrrBreakdown.length === 1 ? "" : "s"}, compare with Stripe line by line</span>
